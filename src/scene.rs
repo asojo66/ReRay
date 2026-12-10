@@ -1,4 +1,4 @@
-use crate::math::{PhysicsMode, Ray, Vec3, Vec4, PI};
+use crate::math::{PhysicsMode, Ray, Rotation, Vec3, PI};
 
 #[derive(Clone, Copy)]
 pub struct Hit {
@@ -7,14 +7,13 @@ pub struct Hit {
 }
 
 impl Hit {
-    fn new(point: Vec4, color: Vec3, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Self {
-        let distance = if mode.is_instantaneous() {
-            (point.spatial() - ray.origin.spatial()).dot(ray.direction)
-        } else if matches!(mode, PhysicsMode::Galilean) {
-            (ray.origin.t - point.t) * ray.displacement_per_parameter().norm()
-        } else {
-            (ray.origin.t - point.t) * light_speed
-        };
+    fn new(color: Vec3, parameter: f64, ray: Ray, mode: PhysicsMode) -> Self {
+        let distance = parameter
+            * if mode.is_instantaneous() {
+                1.0
+            } else {
+                ray.distance_per_parameter()
+            };
         Self { color, distance }
     }
 }
@@ -31,6 +30,8 @@ pub struct Sphere {
     pub omega2: f64,
     pub speed: Vec3,
     pub color: Vec3,
+    local_z: Rotation,
+    local_x: Rotation,
 }
 
 #[allow(dead_code)]
@@ -43,14 +44,24 @@ impl Sphere {
         speed: Vec3,
         color: Vec3,
     ) -> Self {
-        Self {
+        let mut sphere = Self {
             position,
             radius,
             omega1,
             omega2,
             speed,
             color,
-        }
+            local_z: Rotation::from_axis_angle(Vec3::default()),
+            local_x: Rotation::from_axis_angle(Vec3::default()),
+        };
+        sphere.refresh();
+        sphere
+    }
+
+    fn refresh(&mut self) {
+        self.radius = self.radius.abs().max(0.01);
+        self.local_z = Rotation::from_axis_angle(Vec3::new(0.0, 0.0, -self.omega1));
+        self.local_x = Rotation::from_axis_angle(Vec3::new(-self.omega2, 0.0, 0.0));
     }
 }
 
@@ -58,8 +69,8 @@ impl Hittable for Sphere {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
         let transformed = ray
             .to_object_frame(self.speed, mode, light_speed)
-            .rotate(self.position, Vec3::new(0.0, 0.0, -self.omega1))
-            .rotate(self.position, Vec3::new(-self.omega2, 0.0, 0.0));
+            .rotate(self.position, self.local_z)
+            .rotate(self.position, self.local_x);
         let direction = transformed.direction;
         let delta = transformed.origin.spatial() - self.position;
         let displacement = transformed.displacement_per_parameter();
@@ -81,11 +92,10 @@ impl Hittable for Sphere {
             .into_iter()
             .filter(|root| *root > 0.0)
             .min_by(f64::total_cmp)?;
-        let mut position = transformed.at(parameter);
+        let position = transformed.at(parameter);
         let normal = (position - self.position).normalized();
-        let coord_xy = (normal - Vec3::new(0.0, 0.0, normal.z)).normalized();
-        let theta = normal.dot(Vec3::new(0.0, 0.0, 1.0)).acos();
-        let phi = coord_xy.x.acos();
+        let theta = normal.z.clamp(-1.0, 1.0).acos();
+        let phi = normal.y.atan2(normal.x);
         let projection = normal.dot(direction);
         let lighting = ((projection * projection + 0.1) / 1.1).sqrt();
         let checker = if (6.0 * theta).sin() * (6.0 * phi).cos() > 0.0 {
@@ -95,18 +105,7 @@ impl Hittable for Sphere {
         };
         let color = self.color * (lighting * checker);
 
-        position = (position - self.position)
-            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
-            .rotate(Vec3::new(0.0, 0.0, self.omega1))
-            + self.position;
-        let point = Vec4::new(
-            position.x,
-            position.y,
-            position.z,
-            transformed.origin.t - parameter * transformed.time_per_parameter(),
-        )
-        .to_observer_frame(self.speed, mode, light_speed);
-        Some(Hit::new(point, color, ray, mode, light_speed))
+        Some(Hit::new(color, parameter, ray, mode))
     }
 }
 
@@ -120,6 +119,8 @@ pub struct Plane {
     pub color: Vec3,
     e2: Vec3,
     e3: Vec3,
+    local_z: Rotation,
+    local_x: Rotation,
 }
 
 impl Plane {
@@ -142,6 +143,8 @@ impl Plane {
             color,
             e2: Vec3::default(),
             e3: Vec3::default(),
+            local_z: Rotation::from_axis_angle(Vec3::default()),
+            local_x: Rotation::from_axis_angle(Vec3::default()),
         };
         plane.refresh();
         plane
@@ -153,12 +156,14 @@ impl Plane {
             self.normal = Vec3::new(0.0, 0.0, 1.0);
         }
         (self.e2, self.e3) = plane_basis(self.normal);
+        self.local_z = Rotation::from_axis_angle(Vec3::new(0.0, 0.0, -self.omega1));
+        self.local_x = Rotation::from_axis_angle(Vec3::new(-self.omega2, 0.0, 0.0));
     }
 
     fn transform_ray(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Ray {
         ray.to_object_frame(self.speed, mode, light_speed)
-            .rotate(self.rotation_position, Vec3::new(0.0, 0.0, -self.omega1))
-            .rotate(self.rotation_position, Vec3::new(-self.omega2, 0.0, 0.0))
+            .rotate(self.rotation_position, self.local_z)
+            .rotate(self.rotation_position, self.local_x)
     }
 }
 
@@ -176,7 +181,7 @@ impl Hittable for Plane {
         if parameter <= 0.0 {
             return None;
         }
-        let mut position = transformed.at(parameter);
+        let position = transformed.at(parameter);
         let pu = position.dot(self.e2);
         let pv = position.dot(self.e3);
         let pattern = if (2.0 * PI * pu).cos() * (2.0 * PI * pv).sin() > 0.0 {
@@ -186,18 +191,7 @@ impl Hittable for Plane {
         };
         let lighting = ((denominator * denominator + 0.1) / 1.1).sqrt();
         let color = self.color * (pattern * lighting);
-        position = (position - self.rotation_position)
-            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
-            .rotate(Vec3::new(0.0, 0.0, self.omega1))
-            + self.rotation_position;
-        let point = Vec4::new(
-            position.x,
-            position.y,
-            position.z,
-            transformed.origin.t - parameter * transformed.time_per_parameter(),
-        )
-        .to_observer_frame(self.speed, mode, light_speed);
-        Some(Hit::new(point, color, ray, mode, light_speed))
+        Some(Hit::new(color, parameter, ray, mode))
     }
 }
 
@@ -213,6 +207,8 @@ pub struct Rectangle {
     pub color: Vec3,
     e2: Vec3,
     e3: Vec3,
+    local_z: Rotation,
+    local_x: Rotation,
 }
 
 impl Rectangle {
@@ -239,6 +235,8 @@ impl Rectangle {
             color,
             e2: Vec3::default(),
             e3: Vec3::default(),
+            local_z: Rotation::from_axis_angle(Vec3::default()),
+            local_x: Rotation::from_axis_angle(Vec3::default()),
         };
         rectangle.refresh();
         rectangle
@@ -252,18 +250,26 @@ impl Rectangle {
         self.width = self.width.abs().max(0.01);
         self.height = self.height.abs().max(0.01);
         (self.e2, self.e3) = plane_basis(self.normal);
+        self.local_z = Rotation::from_axis_angle(Vec3::new(0.0, 0.0, -self.omega1));
+        self.local_x = Rotation::from_axis_angle(Vec3::new(-self.omega2, 0.0, 0.0));
     }
 
     fn transform_ray(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Ray {
         ray.to_object_frame(self.speed, mode, light_speed)
-            .rotate(self.rotation_position, Vec3::new(0.0, 0.0, -self.omega1))
-            .rotate(self.rotation_position, Vec3::new(-self.omega2, 0.0, 0.0))
+            .rotate(self.rotation_position, self.local_z)
+            .rotate(self.rotation_position, self.local_x)
     }
 }
 
 impl Hittable for Rectangle {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
         let transformed = self.transform_ray(ray, mode, light_speed);
+        self.hit_transformed(transformed, ray, mode)
+    }
+}
+
+impl Rectangle {
+    fn hit_transformed(&self, transformed: Ray, ray: Ray, mode: PhysicsMode) -> Option<Hit> {
         let displacement = transformed.displacement_per_parameter();
         let denominator = transformed.direction.dot(self.normal);
         let displacement_normal = displacement.dot(self.normal);
@@ -276,7 +282,7 @@ impl Hittable for Rectangle {
         if parameter <= 0.0 {
             return None;
         }
-        let mut position = transformed.at(parameter);
+        let position = transformed.at(parameter);
         let pu = (position - self.position).dot(self.e2);
         let pv = (position - self.position).dot(self.e3);
         if pu.abs() > self.width / 2.0 || pv.abs() > self.height / 2.0 {
@@ -293,18 +299,7 @@ impl Hittable for Rectangle {
         };
         let lighting = ((denominator * denominator + 0.1) / 1.1).sqrt();
         let color = self.color * (pattern * lighting);
-        position = (position - self.rotation_position)
-            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
-            .rotate(Vec3::new(0.0, 0.0, self.omega1))
-            + self.rotation_position;
-        let point = Vec4::new(
-            position.x,
-            position.y,
-            position.z,
-            transformed.origin.t - parameter * transformed.time_per_parameter(),
-        )
-        .to_observer_frame(self.speed, mode, light_speed);
-        Some(Hit::new(point, color, ray, mode, light_speed))
+        Some(Hit::new(color, parameter, ray, mode))
     }
 }
 
@@ -414,10 +409,12 @@ impl Cube {
 
 impl Hittable for Cube {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
+        let first_face = self.faces.first()?;
+        let transformed = first_face.transform_ray(ray, mode, light_speed);
         nearest_hit(
             self.faces
                 .iter()
-                .filter_map(|face| face.hit(ray, mode, light_speed)),
+                .filter_map(|face| face.hit_transformed(transformed, ray, mode)),
         )
     }
 }
@@ -450,7 +447,7 @@ impl SceneObject {
 
     pub fn refresh(&mut self) {
         match self {
-            Self::Sphere(sphere) => sphere.radius = sphere.radius.abs().max(0.01),
+            Self::Sphere(sphere) => sphere.refresh(),
             Self::Plane(plane) => plane.refresh(),
             Self::Rectangle(rectangle) => rectangle.refresh(),
             Self::Cube(cube) => cube.refresh(),

@@ -62,6 +62,7 @@ async fn main() {
     let mut render_height = 1;
     let mut texture = Texture2D::from_rgba8(1, 1, &pixels);
     texture.set_filter(FilterMode::Nearest);
+    let mut render_dirty = true;
     let mut time = start_time;
     let mut paused = true;
     let mut mode = PhysicsMode::Instantaneous;
@@ -69,6 +70,7 @@ async fn main() {
     loop {
         let frame_delta = get_frame_time() as f64;
         let time_delta = scaled_time_delta(frame_delta, is_key_down(KeyCode::F));
+        let mut frame_time_changed = false;
         if is_key_pressed(KeyCode::M) {
             menu_open = !menu_open;
         }
@@ -100,17 +102,27 @@ async fn main() {
         if !menu_open {
             let forward = key_axis(KeyCode::W, KeyCode::S);
             let right = key_axis(KeyCode::D, KeyCode::A);
-            camera.move_local(forward, right, CAMERA_MOVE_SPEED * frame_delta);
             let rising = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
             let falling = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            let yaw_axis = key_axis(KeyCode::Left, KeyCode::Right);
+            let pitch_axis = key_axis(KeyCode::Up, KeyCode::Down);
+            if forward != 0.0
+                || right != 0.0
+                || rising != falling
+                || yaw_axis != 0.0
+                || pitch_axis != 0.0
+            {
+                render_dirty = true;
+            }
+            camera.move_local(forward, right, CAMERA_MOVE_SPEED * frame_delta);
             let vertical = match (rising, falling) {
                 (true, false) => 1.0,
                 (false, true) => -1.0,
                 _ => 0.0,
             };
             camera.move_vertical(vertical, CAMERA_MOVE_SPEED * frame_delta);
-            let yaw = key_axis(KeyCode::Left, KeyCode::Right) * CAMERA_TURN_SPEED * frame_delta;
-            let pitch = key_axis(KeyCode::Up, KeyCode::Down) * CAMERA_TURN_SPEED * frame_delta;
+            let yaw = yaw_axis * CAMERA_TURN_SPEED * frame_delta;
+            let pitch = pitch_axis * CAMERA_TURN_SPEED * frame_delta;
             camera.rotate(yaw, pitch);
 
             if is_key_pressed(KeyCode::Space) {
@@ -118,29 +130,40 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::Key1) {
                 mode = PhysicsMode::Instantaneous;
+                render_dirty = true;
             } else if is_key_pressed(KeyCode::Key2) {
                 mode = PhysicsMode::Galilean;
+                render_dirty = true;
             } else if is_key_pressed(KeyCode::Key3) {
                 mode = PhysicsMode::RelativisticInstantaneous;
+                render_dirty = true;
             } else if is_key_pressed(KeyCode::Key4) {
                 mode = PhysicsMode::Relativistic;
+                render_dirty = true;
             }
             if is_key_down(KeyCode::Comma) {
                 time -= time_delta;
+                frame_time_changed = true;
             }
             if is_key_down(KeyCode::Period) {
                 time += time_delta;
+                frame_time_changed = true;
             }
             if !paused && !is_key_down(KeyCode::Comma) && !is_key_down(KeyCode::Period) {
                 time += time_delta;
+                frame_time_changed = true;
             }
         } else if !paused {
             time += time_delta;
+            frame_time_changed = true;
         }
+        render_dirty |= frame_time_changed;
         if time > end_time {
             time = start_time;
+            render_dirty = true;
         } else if time < start_time {
             time = end_time;
+            render_dirty = true;
         }
 
         let (target_width, target_height) =
@@ -152,6 +175,7 @@ async fn main() {
             pixels = vec![0_u8; render_width * render_height * 4];
             texture = Texture2D::from_rgba8(render_width as u16, render_height as u16, &pixels);
             texture.set_filter(FilterMode::Nearest);
+            render_dirty = true;
         }
 
         let effective_ray_speed = if mode == PhysicsMode::Relativistic {
@@ -159,19 +183,22 @@ async fn main() {
         } else {
             ray_speed as f64
         };
-        pixels
-            .par_chunks_mut(render_width * 4)
-            .enumerate()
-            .for_each(|(y, row)| {
-                let source_y = render_height - 1 - y;
-                for x in 0..render_width {
-                    let ray = camera.ray(x, source_y, time, effective_ray_speed);
-                    let pixel = render_pixel(ray, &objects, mode, light_speed as f64);
-                    let offset = x * 4;
-                    row[offset..offset + 4].copy_from_slice(&pixel);
-                }
-            });
-        texture.update_from_bytes(render_width as u32, render_height as u32, &pixels);
+        if render_dirty {
+            pixels
+                .par_chunks_mut(render_width * 4)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let source_y = render_height - 1 - y;
+                    for x in 0..render_width {
+                        let ray = camera.ray(x, source_y, time, effective_ray_speed);
+                        let pixel = render_pixel(ray, &objects, mode, light_speed as f64);
+                        let offset = x * 4;
+                        row[offset..offset + 4].copy_from_slice(&pixel);
+                    }
+                });
+            texture.update_from_bytes(render_width as u32, render_height as u32, &pixels);
+            render_dirty = false;
+        }
 
         clear_background(BLACK);
         draw_texture_ex(
@@ -266,7 +293,7 @@ async fn main() {
                     match editor_tab {
                         EditorTab::Display => {
                             ui.label(None, "Rendering");
-                            slider(
+                            render_dirty |= slider(
                                 ui,
                                 hash!("render_scale"),
                                 "Render scale (%)",
@@ -282,25 +309,29 @@ async fn main() {
                             ui.label(None, "Propagation mode");
                             if ui.button(None, "1: Galilean instantaneous") {
                                 mode = PhysicsMode::Instantaneous;
+                                render_dirty = true;
                             }
                             if ui.button(None, "2: Galilean finite") {
                                 mode = PhysicsMode::Galilean;
+                                render_dirty = true;
                             }
                             if ui.button(None, "3: Lorentz instantaneous") {
                                 mode = PhysicsMode::RelativisticInstantaneous;
+                                render_dirty = true;
                             }
                             if ui.button(None, "4: Lorentz finite") {
                                 mode = PhysicsMode::Relativistic;
+                                render_dirty = true;
                             }
                             ui.separator();
-                            slider(
+                            render_dirty |= slider(
                                 ui,
                                 hash!("light_speed"),
                                 "Light speed c",
                                 1.0..20.0,
                                 &mut light_speed,
                             );
-                            slider(
+                            render_dirty |= slider(
                                 ui,
                                 hash!("ray_speed"),
                                 "Galilean ray speed",
@@ -319,6 +350,9 @@ async fn main() {
                             );
                             match parse_time_bounds(&start_time_text, &end_time_text) {
                                 Ok((new_start, new_end)) => {
+                                    if new_start != start_time || new_end != end_time {
+                                        render_dirty = true;
+                                    }
                                     start_time = new_start;
                                     end_time = new_end;
                                 }
@@ -427,6 +461,7 @@ async fn main() {
                                     }
                                     if edit_object(ui, index, object, light_speed) {
                                         object.refresh();
+                                        render_dirty = true;
                                     }
                                 });
                                 ui.separator();
@@ -434,6 +469,7 @@ async fn main() {
                             if let Some(index) = object_to_remove {
                                 if index < objects.len() {
                                     objects.remove(index);
+                                    render_dirty = true;
                                 }
                             }
                         }
@@ -444,6 +480,7 @@ async fn main() {
         }
         if let Some(object) = object_to_add {
             objects.push(object);
+            render_dirty = true;
         }
 
         next_frame().await;
