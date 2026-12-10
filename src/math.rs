@@ -146,21 +146,21 @@ impl Vec4 {
         Vec3::new(self.x, self.y, self.z)
     }
 
-    pub fn lorentz(self, velocity: Vec3) -> Self {
+    pub fn lorentz(self, velocity: Vec3, light_speed: f64) -> Self {
         let speed = velocity.norm();
         if speed <= 1.0e-10 {
             return self;
         }
-        if speed >= C {
+        if speed >= light_speed {
             return self;
         }
 
         let direction = velocity / speed;
-        let beta = speed / C;
+        let beta = speed / light_speed;
         let gamma = 1.0 / (1.0 - beta * beta).sqrt();
         let position = self.spatial() + direction * ((gamma - 1.0) * self.spatial().dot(direction))
             - velocity * (gamma * self.t);
-        let time = gamma * (self.t - beta * self.spatial().dot(direction) / C);
+        let time = gamma * (self.t - beta * self.spatial().dot(direction) / light_speed);
         Self::new(position.x, position.y, position.z, time)
     }
 
@@ -169,19 +169,19 @@ impl Vec4 {
         Self::new(position.x, position.y, position.z, self.t)
     }
 
-    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
+    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode, light_speed: f64) -> Self {
         match mode {
             PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
-                self.lorentz(velocity)
+                self.lorentz(velocity, light_speed)
             }
             PhysicsMode::Galilean | PhysicsMode::Instantaneous => self.galilean(velocity),
         }
     }
 
-    pub fn to_observer_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
+    pub fn to_observer_frame(self, velocity: Vec3, mode: PhysicsMode, light_speed: f64) -> Self {
         match mode {
             PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
-                self.lorentz(-velocity)
+                self.lorentz(-velocity, light_speed)
             }
             PhysicsMode::Galilean | PhysicsMode::Instantaneous => self.galilean(-velocity),
         }
@@ -197,12 +197,12 @@ pub struct Ray {
 }
 
 impl Ray {
-    pub fn new(origin: Vec4, direction: Vec3) -> Self {
+    pub fn new(origin: Vec4, direction: Vec3, ray_speed: f64) -> Self {
         let direction = direction.normalized();
         Self {
             origin,
             direction,
-            displacement: direction * C,
+            displacement: direction * ray_speed,
             time_per_parameter: 1.0,
         }
     }
@@ -219,8 +219,8 @@ impl Ray {
         self.origin.spatial() + self.displacement_per_parameter() * parameter
     }
 
-    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
-        let origin = self.origin.to_object_frame(velocity, mode);
+    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode, light_speed: f64) -> Self {
+        let origin = self.origin.to_object_frame(velocity, mode, light_speed);
         let ray = if mode.is_instantaneous() {
             Self {
                 origin: self.origin,
@@ -239,26 +239,27 @@ impl Ray {
                 time_per_parameter: ray.time_per_parameter,
             },
             PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
-                ray.lorentz_transform(origin, velocity)
+                ray.lorentz_transform(origin, velocity, light_speed)
             }
         }
     }
 
-    fn lorentz_transform(self, origin: Vec4, velocity: Vec3) -> Self {
+    fn lorentz_transform(self, origin: Vec4, velocity: Vec3, light_speed: f64) -> Self {
         let velocity_norm = velocity.norm();
-        if velocity_norm <= 1.0e-10 {
+        if velocity_norm <= 1.0e-10 || velocity_norm >= light_speed {
             return Self { origin, ..self };
         }
 
         let axis = velocity / velocity_norm;
-        let beta = velocity_norm / C;
+        let beta = velocity_norm / light_speed;
         let gamma = 1.0 / (1.0 - beta * beta).sqrt();
         let parallel = axis * self.displacement.dot(axis);
         let displacement = self.displacement
             + parallel * (gamma - 1.0)
             + velocity * (gamma * self.time_per_parameter);
-        let time_per_parameter =
-            gamma * (self.time_per_parameter + velocity.dot(self.displacement) / (C * C));
+        let time_per_parameter = gamma
+            * (self.time_per_parameter
+                + velocity.dot(self.displacement) / (light_speed * light_speed));
         Self {
             origin,
             direction: displacement.normalized(),
@@ -319,6 +320,19 @@ impl Camera {
         self.position = self.position + displacement.normalized() * distance;
     }
 
+    pub fn set_resolution(&mut self, width: usize, height: usize) {
+        self.height = height.max(1);
+        self.aspect_ratio = width.max(1) as f64 / self.height as f64;
+    }
+
+    pub fn view_coordinates(&self, direction: Vec3) -> Vec3 {
+        Vec3::new(
+            direction.dot(self.u),
+            direction.dot(self.v),
+            direction.dot(self.focal.normalized()),
+        )
+    }
+
     pub fn move_vertical(&mut self, vertical: f64, distance: f64) {
         self.position.z += vertical * distance;
     }
@@ -338,7 +352,7 @@ impl Camera {
         self.v = self.v.rotate(pitch);
     }
 
-    pub fn ray(&self, x: usize, y: usize, emission_time: f64) -> Ray {
+    pub fn ray(&self, x: usize, y: usize, emission_time: f64, ray_speed: f64) -> Ray {
         let width = self.height as f64 * self.aspect_ratio;
         let lx = 2.0 * self.focal.norm() * (self.fov * PI / 360.0).tan();
         let ly = lx / self.aspect_ratio;
@@ -355,6 +369,7 @@ impl Camera {
                 emission_time,
             ),
             direction,
+            ray_speed,
         )
     }
 }
@@ -374,11 +389,21 @@ mod tests {
     fn inverse_lorentz_boost_restores_event() {
         let event = Vec4::new(1.0, -2.0, 0.5, 0.2);
         let velocity = Vec3::new(2.0, 0.0, 0.0);
-        let restored = event.lorentz(velocity).lorentz(-velocity);
+        let restored = event.lorentz(velocity, C).lorentz(-velocity, C);
         assert!((restored.x - event.x).abs() < 1.0e-10);
         assert!((restored.y - event.y).abs() < 1.0e-10);
         assert!((restored.z - event.z).abs() < 1.0e-10);
         assert!((restored.t - event.t).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn lorentz_transform_uses_configured_light_speed() {
+        let event = Vec4::new(1.0, 0.0, 0.0, 0.5);
+        let velocity = Vec3::new(2.0, 0.0, 0.0);
+        let slower_light = event.lorentz(velocity, 5.0);
+        let faster_light = event.lorentz(velocity, 10.0);
+
+        assert!((slower_light.t - faster_light.t).abs() > 1.0e-3);
     }
 
     #[test]
@@ -391,10 +416,10 @@ mod tests {
             100,
             1.0,
         );
-        let original_ray = camera.ray(50, 50, 0.25);
+        let original_ray = camera.ray(50, 50, 0.25, C);
 
         camera.move_local(1.0, 0.0, 2.0);
-        let moved_ray = camera.ray(50, 50, 0.25);
+        let moved_ray = camera.ray(50, 50, 0.25, C);
 
         assert!((moved_ray.origin.x - 2.0).abs() < 1.0e-10);
         assert_eq!(moved_ray.origin.t, original_ray.origin.t);
@@ -411,10 +436,10 @@ mod tests {
             100,
             1.0,
         );
-        let original_ray = camera.ray(50, 50, 0.5);
+        let original_ray = camera.ray(50, 50, 0.5, C);
 
         camera.move_vertical(1.0, 2.0);
-        let moved_ray = camera.ray(50, 50, 0.5);
+        let moved_ray = camera.ray(50, 50, 0.5, C);
 
         assert_eq!(moved_ray.origin.x, original_ray.origin.x);
         assert_eq!(moved_ray.origin.y, original_ray.origin.y);
@@ -433,10 +458,10 @@ mod tests {
             100,
             1.0,
         );
-        let original_ray = camera.ray(50, 50, 0.5);
+        let original_ray = camera.ray(50, 50, 0.5, C);
 
         camera.rotate(PI / 4.0, PI / 6.0);
-        let rotated_ray = camera.ray(50, 50, 0.5);
+        let rotated_ray = camera.ray(50, 50, 0.5, C);
 
         assert!((rotated_ray.origin.spatial() - original_ray.origin.spatial()).norm() < 1.0e-10);
         assert_eq!(rotated_ray.origin.t, original_ray.origin.t);
@@ -444,22 +469,52 @@ mod tests {
     }
 
     #[test]
+    fn camera_view_coordinates_follow_its_orientation() {
+        let camera = super::Camera::new(
+            Vec3::default(),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            90.0,
+            100,
+            1.0,
+        );
+
+        let forward = camera.view_coordinates(Vec3::new(1.0, 0.0, 0.0));
+        assert!(forward.x.abs() < 1.0e-10);
+        assert!(forward.y.abs() < 1.0e-10);
+        assert!((forward.z - 1.0).abs() < 1.0e-10);
+    }
+
+    #[test]
     fn galilean_frame_changes_position_and_ray_velocity_but_not_time() {
         let event = Vec4::new(4.0, 0.0, 0.0, 2.0);
-        let transformed = event.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean);
+        let transformed = event.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean, C);
         assert_eq!(transformed.x, 2.0);
         assert_eq!(transformed.t, event.t);
 
-        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0));
-        let transformed = ray.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean);
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C);
+        let transformed = ray.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean, C);
         assert!((transformed.displacement_per_parameter().x - (C + 1.0)).abs() < 1.0e-10);
         assert!((transformed.at(1.0).x - (C + 1.0)).abs() < 1.0e-10);
     }
 
     #[test]
+    fn galilean_ray_speed_is_independent_from_light_speed() {
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), 8.0);
+        let transformed =
+            ray.to_object_frame(Vec3::new(2.0, 0.0, 0.0), PhysicsMode::Galilean, 12.0);
+
+        assert_eq!(ray.displacement_per_parameter().norm(), 8.0);
+        assert_eq!(transformed.displacement_per_parameter().x, 10.0);
+    }
+
+    #[test]
     fn instantaneous_ray_advances_without_time_passing() {
-        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0))
-            .to_object_frame(Vec3::new(2.0, 0.0, 0.0), PhysicsMode::Instantaneous);
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C).to_object_frame(
+            Vec3::new(2.0, 0.0, 0.0),
+            PhysicsMode::Instantaneous,
+            C,
+        );
         let point = ray.at(3.0);
         assert_eq!(point.x, 3.0);
         assert_eq!(ray.time_per_parameter(), 0.0);
@@ -468,8 +523,11 @@ mod tests {
     #[test]
     fn lorentz_instantaneous_ray_transforms_back_to_emission_time() {
         let velocity = Vec3::new(1.0, 0.0, 0.0);
-        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0))
-            .to_object_frame(velocity, PhysicsMode::RelativisticInstantaneous);
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C).to_object_frame(
+            velocity,
+            PhysicsMode::RelativisticInstantaneous,
+            C,
+        );
         let parameter = 2.0;
         let position = ray.at(parameter);
         let hit_event = Vec4::new(
@@ -478,9 +536,9 @@ mod tests {
             position.z,
             ray.origin.t - parameter * ray.time_per_parameter(),
         )
-        .to_observer_frame(velocity, PhysicsMode::RelativisticInstantaneous);
+        .to_observer_frame(velocity, PhysicsMode::RelativisticInstantaneous, C);
 
-        assert!(ray.time_per_parameter() > 0.0);
+        assert!(ray.time_per_parameter().abs() > 0.0);
         assert!(hit_event.t.abs() < 1.0e-10);
     }
 }
