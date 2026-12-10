@@ -94,7 +94,7 @@ impl Hittable for Sphere {
         let color = self.color * (lighting * checker);
 
         position = (position - self.position)
-            .rotate(Vec3::new(0.0, self.omega2, 0.0))
+            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
             .rotate(Vec3::new(0.0, 0.0, self.omega1))
             + self.position;
         let point = Vec4::new(
@@ -177,7 +177,7 @@ impl Hittable for Plane {
         let lighting = ((denominator * denominator + 0.1) / 1.1).sqrt();
         let color = self.color * (pattern * lighting);
         position = (position - self.rotation_position)
-            .rotate(Vec3::new(0.0, self.omega2, 0.0))
+            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
             .rotate(Vec3::new(0.0, 0.0, self.omega1))
             + self.rotation_position;
         let point = Vec4::new(
@@ -274,7 +274,7 @@ impl Hittable for Rectangle {
         let lighting = ((denominator * denominator + 0.1) / 1.1).sqrt();
         let color = self.color * (pattern * lighting);
         position = (position - self.rotation_position)
-            .rotate(Vec3::new(0.0, self.omega2, 0.0))
+            .rotate(Vec3::new(self.omega2, 0.0, 0.0))
             .rotate(Vec3::new(0.0, 0.0, self.omega1))
             + self.rotation_position;
         let point = Vec4::new(
@@ -424,7 +424,7 @@ pub fn render_pixel(ray: Ray, objects: &[Box<dyn Hittable>], mode: PhysicsMode) 
 
 #[cfg(test)]
 mod tests {
-    use super::{render_pixel, Hittable, Sphere};
+    use super::{render_pixel, Hittable, Rectangle, Sphere};
     use crate::math::{PhysicsMode, Ray, Vec3, Vec4};
 
     #[test]
@@ -480,6 +480,31 @@ mod tests {
         // The moving sphere's center is at x=6 at t=1 and x=7 at emission time t=2.
         assert!((finite_hit.distance - 5.0).abs() < 1.0e-10);
         assert!((instantaneous_hit.distance - 6.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn rotated_rectangle_hit_stays_on_the_original_ray() {
+        let rectangle = Rectangle::new(
+            Vec3::default(),
+            Vec3::new(0.0, 0.0, 1.0),
+            100.0,
+            100.0,
+            Vec3::default(),
+            0.7,
+            0.6,
+            Vec3::default(),
+            Vec3::new(1.0, 1.0, 1.0),
+        );
+        let ray = Ray::new(Vec4::new(1.0, 1.0, 5.0, 0.0), Vec3::new(0.0, 0.0, -1.0));
+        let transformed = rectangle.transform_ray(ray, PhysicsMode::Instantaneous);
+        let displacement = transformed.displacement_per_parameter();
+        let expected_distance = (rectangle.position.dot(rectangle.normal)
+            - transformed.origin.spatial().dot(rectangle.normal))
+            / displacement.dot(rectangle.normal);
+        let hit = rectangle.hit(ray, PhysicsMode::Instantaneous).unwrap();
+
+        assert!(expected_distance > 0.0);
+        assert!((hit.distance - expected_distance).abs() < 1.0e-10);
     }
 
     #[test]
