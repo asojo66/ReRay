@@ -1,0 +1,353 @@
+use std::ops::{Add, Div, Mul, Neg, Sub};
+
+pub const C: f64 = 5.0;
+pub const PI: f64 = std::f64::consts::PI;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Vec3 {
+    pub const fn new(x: f64, y: f64, z: f64) -> Self {
+        Self { x, y, z }
+    }
+
+    pub fn dot(self, other: Self) -> f64 {
+        self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    pub fn cross(self, other: Self) -> Self {
+        Self::new(
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x,
+        )
+    }
+
+    pub fn norm_squared(self) -> f64 {
+        self.dot(self)
+    }
+
+    pub fn norm(self) -> f64 {
+        self.norm_squared().sqrt()
+    }
+
+    pub fn normalized(self) -> Self {
+        let length = self.norm();
+        if length <= f64::EPSILON {
+            Self::default()
+        } else {
+            self / length
+        }
+    }
+
+    pub fn rotate(self, axis_angle: Self) -> Self {
+        let angle = axis_angle.norm();
+        if angle <= f64::EPSILON {
+            return self;
+        }
+
+        let axis = axis_angle / angle;
+        let cosine = angle.cos();
+        let sine = angle.sin();
+        self * cosine + axis.cross(self) * sine + axis * (axis.dot(self) * (1.0 - cosine))
+    }
+
+    pub fn clamp_color(self) -> [u8; 4] {
+        [
+            (self.x.clamp(0.0, 1.0) * 255.0) as u8,
+            (self.y.clamp(0.0, 1.0) * 255.0) as u8,
+            (self.z.clamp(0.0, 1.0) * 255.0) as u8,
+            255,
+        ]
+    }
+}
+
+impl Add for Vec3 {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
+    }
+}
+
+impl Sub for Vec3 {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
+    }
+}
+
+impl Neg for Vec3 {
+    type Output = Self;
+
+    fn neg(self) -> Self::Output {
+        Self::new(-self.x, -self.y, -self.z)
+    }
+}
+
+impl Mul<f64> for Vec3 {
+    type Output = Self;
+
+    fn mul(self, rhs: f64) -> Self::Output {
+        Self::new(self.x * rhs, self.y * rhs, self.z * rhs)
+    }
+}
+
+impl Div<f64> for Vec3 {
+    type Output = Self;
+
+    fn div(self, rhs: f64) -> Self::Output {
+        Self::new(self.x / rhs, self.y / rhs, self.z / rhs)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vec4 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub t: f64,
+}
+
+impl Vec4 {
+    pub const fn new(x: f64, y: f64, z: f64, t: f64) -> Self {
+        Self { x, y, z, t }
+    }
+
+    pub fn spatial(self) -> Vec3 {
+        Vec3::new(self.x, self.y, self.z)
+    }
+
+    pub fn lorentz(self, velocity: Vec3) -> Self {
+        let speed = velocity.norm();
+        if speed <= 1.0e-10 {
+            return self;
+        }
+        if speed >= C {
+            return self;
+        }
+
+        let direction = velocity / speed;
+        let beta = speed / C;
+        let gamma = 1.0 / (1.0 - beta * beta).sqrt();
+        let position = self.spatial() + direction * ((gamma - 1.0) * self.spatial().dot(direction))
+            - velocity * (gamma * self.t);
+        let time = gamma * (self.t - beta * self.spatial().dot(direction) / C);
+        Self::new(position.x, position.y, position.z, time)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ray {
+    pub origin: Vec4,
+    pub direction: Vec3,
+}
+
+impl Ray {
+    pub fn new(origin: Vec4, direction: Vec3) -> Self {
+        Self {
+            origin,
+            direction: direction.normalized(),
+        }
+    }
+
+    pub fn at(self, parameter: f64) -> Vec3 {
+        self.origin.spatial() + self.direction * (C * parameter)
+    }
+
+    pub fn lorentz_boost(self, velocity: Vec3) -> Self {
+        let origin = self.origin.lorentz(velocity);
+        let speed = self.direction * C;
+        let velocity_norm = velocity.norm();
+        if velocity_norm <= 1.0e-10 {
+            return Self::new(origin, self.direction);
+        }
+
+        let beta = velocity_norm / C;
+        let gamma = 1.0 / (1.0 - beta * beta).sqrt();
+        let denominator = 1.0 + speed.dot(velocity) / (C * C);
+        let direction_velocity = speed / gamma
+            + velocity
+            + velocity * (gamma / (gamma + 1.0) * speed.dot(velocity) / (C * C));
+        Self::new(origin, direction_velocity / denominator)
+    }
+
+    pub fn rotate(self, position: Vec3, axis_angle: Vec3) -> Self {
+        let origin = (self.origin.spatial() - position).rotate(axis_angle) + position;
+        let direction = self.direction.rotate(axis_angle);
+        Self::new(
+            Vec4::new(origin.x, origin.y, origin.z, self.origin.t),
+            direction,
+        )
+    }
+}
+
+pub struct Camera {
+    position: Vec3,
+    focal: Vec3,
+    fov: f64,
+    height: usize,
+    aspect_ratio: f64,
+    u: Vec3,
+    v: Vec3,
+}
+
+impl Camera {
+    pub fn new(
+        position: Vec3,
+        focal: Vec3,
+        orientation: f64,
+        fov: f64,
+        height: usize,
+        aspect_ratio: f64,
+    ) -> Self {
+        let w = focal.normalized();
+        let mut u = w.cross(Vec3::new(0.0, 0.0, 1.0)).normalized();
+        let mut v = u.cross(w).normalized();
+        u = u.rotate(w * orientation);
+        v = v.rotate(w * orientation);
+        Self {
+            position,
+            focal,
+            fov,
+            height,
+            aspect_ratio,
+            u,
+            v,
+        }
+    }
+
+    pub fn move_local(&mut self, forward: f64, right: f64, distance: f64) {
+        let displacement = self.focal.normalized() * forward + self.u * right;
+        self.position = self.position + displacement.normalized() * distance;
+    }
+
+    pub fn move_vertical(&mut self, vertical: f64, distance: f64) {
+        self.position.z += vertical * distance;
+    }
+
+    pub fn rotate(&mut self, yaw_delta: f64, pitch_delta: f64) {
+        let yaw = Vec3::new(0.0, 0.0, yaw_delta);
+        self.focal = self.focal.rotate(yaw);
+        self.u = self.u.rotate(yaw);
+        self.v = self.v.rotate(yaw);
+
+        let max_pitch = PI / 2.0 - 0.01;
+        let current_pitch = self.focal.normalized().z.clamp(-1.0, 1.0).asin();
+        let target_pitch = (current_pitch + pitch_delta).clamp(-max_pitch, max_pitch);
+        let pitch_axis = self.u.normalized();
+        let pitch = pitch_axis * (target_pitch - current_pitch);
+        self.focal = self.focal.rotate(pitch);
+        self.v = self.v.rotate(pitch);
+    }
+
+    pub fn ray(&self, x: usize, y: usize, emission_time: f64) -> Ray {
+        let width = self.height as f64 * self.aspect_ratio;
+        let lx = 2.0 * self.focal.norm() * (self.fov * PI / 360.0).tan();
+        let ly = lx / self.aspect_ratio;
+        let delta_u = lx / 2.0 / self.height as f64 / self.aspect_ratio;
+        let delta_v = ly / 2.0 / self.height as f64;
+        let direction = self.focal
+            + self.u * (x as f64 - width / 2.0) * delta_u
+            + self.v * (y as f64 - self.height as f64 / 2.0) * delta_v;
+        Ray::new(
+            Vec4::new(
+                self.position.x,
+                self.position.y,
+                self.position.z,
+                emission_time,
+            ),
+            direction,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Vec3, Vec4, PI};
+
+    #[test]
+    fn rotation_preserves_length() {
+        let vector = Vec3::new(1.0, 2.0, 3.0);
+        let rotated = vector.rotate(Vec3::new(0.0, 0.0, PI / 3.0));
+        assert!((rotated.norm() - vector.norm()).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn inverse_lorentz_boost_restores_event() {
+        let event = Vec4::new(1.0, -2.0, 0.5, 0.2);
+        let velocity = Vec3::new(2.0, 0.0, 0.0);
+        let restored = event.lorentz(velocity).lorentz(-velocity);
+        assert!((restored.x - event.x).abs() < 1.0e-10);
+        assert!((restored.y - event.y).abs() < 1.0e-10);
+        assert!((restored.z - event.z).abs() < 1.0e-10);
+        assert!((restored.t - event.t).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn camera_translation_changes_only_ray_origin() {
+        let mut camera = super::Camera::new(
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            90.0,
+            100,
+            1.0,
+        );
+        let original_ray = camera.ray(50, 50, 0.25);
+
+        camera.move_local(1.0, 0.0, 2.0);
+        let moved_ray = camera.ray(50, 50, 0.25);
+
+        assert!((moved_ray.origin.x - 2.0).abs() < 1.0e-10);
+        assert_eq!(moved_ray.origin.t, original_ray.origin.t);
+        assert!((moved_ray.direction - original_ray.direction).norm() < 1.0e-10);
+    }
+
+    #[test]
+    fn camera_vertical_move_changes_only_height() {
+        let mut camera = super::Camera::new(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            90.0,
+            100,
+            1.0,
+        );
+        let original_ray = camera.ray(50, 50, 0.5);
+
+        camera.move_vertical(1.0, 2.0);
+        let moved_ray = camera.ray(50, 50, 0.5);
+
+        assert_eq!(moved_ray.origin.x, original_ray.origin.x);
+        assert_eq!(moved_ray.origin.y, original_ray.origin.y);
+        assert_eq!(moved_ray.origin.z, original_ray.origin.z + 2.0);
+        assert_eq!(moved_ray.origin.t, original_ray.origin.t);
+        assert!((moved_ray.direction - original_ray.direction).norm() < 1.0e-10);
+    }
+
+    #[test]
+    fn camera_rotation_changes_view_without_moving_camera() {
+        let mut camera = super::Camera::new(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            90.0,
+            100,
+            1.0,
+        );
+        let original_ray = camera.ray(50, 50, 0.5);
+
+        camera.rotate(PI / 4.0, PI / 6.0);
+        let rotated_ray = camera.ray(50, 50, 0.5);
+
+        assert!((rotated_ray.origin.spatial() - original_ray.origin.spatial()).norm() < 1.0e-10);
+        assert_eq!(rotated_ray.origin.t, original_ray.origin.t);
+        assert!((rotated_ray.direction - original_ray.direction).norm() > 0.1);
+    }
+}
