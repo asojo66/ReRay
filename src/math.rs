@@ -3,6 +3,29 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 pub const C: f64 = 5.0;
 pub const PI: f64 = std::f64::consts::PI;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhysicsMode {
+    Relativistic,
+    Galilean,
+    Instantaneous,
+    RelativisticInstantaneous,
+}
+
+impl PhysicsMode {
+    pub fn is_instantaneous(self) -> bool {
+        matches!(self, Self::Instantaneous | Self::RelativisticInstantaneous)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Relativistic => "LORENTZ",
+            Self::Galilean => "GALILEAN",
+            Self::Instantaneous => "GALILEAN INSTANTANEOUS",
+            Self::RelativisticInstantaneous => "LORENTZ INSTANTANEOUS",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Vec3 {
     pub x: f64,
@@ -140,50 +163,119 @@ impl Vec4 {
         let time = gamma * (self.t - beta * self.spatial().dot(direction) / C);
         Self::new(position.x, position.y, position.z, time)
     }
+
+    pub fn galilean(self, velocity: Vec3) -> Self {
+        let position = self.spatial() - velocity * self.t;
+        Self::new(position.x, position.y, position.z, self.t)
+    }
+
+    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
+        match mode {
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
+                self.lorentz(velocity)
+            }
+            PhysicsMode::Galilean | PhysicsMode::Instantaneous => self.galilean(velocity),
+        }
+    }
+
+    pub fn to_observer_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
+        match mode {
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
+                self.lorentz(-velocity)
+            }
+            PhysicsMode::Galilean | PhysicsMode::Instantaneous => self.galilean(-velocity),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ray {
     pub origin: Vec4,
     pub direction: Vec3,
+    displacement: Vec3,
+    time_per_parameter: f64,
 }
 
 impl Ray {
     pub fn new(origin: Vec4, direction: Vec3) -> Self {
+        let direction = direction.normalized();
         Self {
             origin,
-            direction: direction.normalized(),
+            direction,
+            displacement: direction * C,
+            time_per_parameter: 1.0,
         }
+    }
+
+    pub(crate) fn displacement_per_parameter(self) -> Vec3 {
+        self.displacement
+    }
+
+    pub fn time_per_parameter(self) -> f64 {
+        self.time_per_parameter
     }
 
     pub fn at(self, parameter: f64) -> Vec3 {
-        self.origin.spatial() + self.direction * (C * parameter)
+        self.origin.spatial() + self.displacement_per_parameter() * parameter
     }
 
-    pub fn lorentz_boost(self, velocity: Vec3) -> Self {
-        let origin = self.origin.lorentz(velocity);
-        let speed = self.direction * C;
+    pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode) -> Self {
+        let origin = self.origin.to_object_frame(velocity, mode);
+        let ray = if mode.is_instantaneous() {
+            Self {
+                origin: self.origin,
+                direction: self.direction,
+                displacement: self.direction,
+                time_per_parameter: 0.0,
+            }
+        } else {
+            self
+        };
+        match mode {
+            PhysicsMode::Galilean | PhysicsMode::Instantaneous => Self {
+                origin,
+                direction: (ray.displacement + velocity * ray.time_per_parameter).normalized(),
+                displacement: ray.displacement + velocity * ray.time_per_parameter,
+                time_per_parameter: ray.time_per_parameter,
+            },
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
+                ray.lorentz_transform(origin, velocity)
+            }
+        }
+    }
+
+    fn lorentz_transform(self, origin: Vec4, velocity: Vec3) -> Self {
         let velocity_norm = velocity.norm();
         if velocity_norm <= 1.0e-10 {
-            return Self::new(origin, self.direction);
+            return Self { origin, ..self };
         }
 
+        let axis = velocity / velocity_norm;
         let beta = velocity_norm / C;
         let gamma = 1.0 / (1.0 - beta * beta).sqrt();
-        let denominator = 1.0 + speed.dot(velocity) / (C * C);
-        let direction_velocity = speed / gamma
-            + velocity
-            + velocity * (gamma / (gamma + 1.0) * speed.dot(velocity) / (C * C));
-        Self::new(origin, direction_velocity / denominator)
+        let parallel = axis * self.displacement.dot(axis);
+        let displacement = self.displacement
+            + parallel * (gamma - 1.0)
+            + velocity * (gamma * self.time_per_parameter);
+        let time_per_parameter =
+            gamma * (self.time_per_parameter + velocity.dot(self.displacement) / (C * C));
+        Self {
+            origin,
+            direction: displacement.normalized(),
+            displacement,
+            time_per_parameter,
+        }
     }
 
     pub fn rotate(self, position: Vec3, axis_angle: Vec3) -> Self {
         let origin = (self.origin.spatial() - position).rotate(axis_angle) + position;
         let direction = self.direction.rotate(axis_angle);
-        Self::new(
-            Vec4::new(origin.x, origin.y, origin.z, self.origin.t),
-            direction,
-        )
+        Self {
+            origin: Vec4::new(origin.x, origin.y, origin.z, self.origin.t),
+            direction: direction.normalized(),
+            displacement: self.displacement.rotate(axis_angle),
+            time_per_parameter: self.time_per_parameter,
+        }
     }
 }
 
@@ -269,7 +361,7 @@ impl Camera {
 
 #[cfg(test)]
 mod tests {
-    use super::{Vec3, Vec4, PI};
+    use super::{PhysicsMode, Ray, Vec3, Vec4, C, PI};
 
     #[test]
     fn rotation_preserves_length() {
@@ -349,5 +441,46 @@ mod tests {
         assert!((rotated_ray.origin.spatial() - original_ray.origin.spatial()).norm() < 1.0e-10);
         assert_eq!(rotated_ray.origin.t, original_ray.origin.t);
         assert!((rotated_ray.direction - original_ray.direction).norm() > 0.1);
+    }
+
+    #[test]
+    fn galilean_frame_changes_position_and_ray_velocity_but_not_time() {
+        let event = Vec4::new(4.0, 0.0, 0.0, 2.0);
+        let transformed = event.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean);
+        assert_eq!(transformed.x, 2.0);
+        assert_eq!(transformed.t, event.t);
+
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0));
+        let transformed = ray.to_object_frame(Vec3::new(1.0, 0.0, 0.0), PhysicsMode::Galilean);
+        assert!((transformed.displacement_per_parameter().x - (C + 1.0)).abs() < 1.0e-10);
+        assert!((transformed.at(1.0).x - (C + 1.0)).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn instantaneous_ray_advances_without_time_passing() {
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0))
+            .to_object_frame(Vec3::new(2.0, 0.0, 0.0), PhysicsMode::Instantaneous);
+        let point = ray.at(3.0);
+        assert_eq!(point.x, 3.0);
+        assert_eq!(ray.time_per_parameter(), 0.0);
+    }
+
+    #[test]
+    fn lorentz_instantaneous_ray_transforms_back_to_emission_time() {
+        let velocity = Vec3::new(1.0, 0.0, 0.0);
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0))
+            .to_object_frame(velocity, PhysicsMode::RelativisticInstantaneous);
+        let parameter = 2.0;
+        let position = ray.at(parameter);
+        let hit_event = Vec4::new(
+            position.x,
+            position.y,
+            position.z,
+            ray.origin.t - parameter * ray.time_per_parameter(),
+        )
+        .to_observer_frame(velocity, PhysicsMode::RelativisticInstantaneous);
+
+        assert!(ray.time_per_parameter() > 0.0);
+        assert!(hit_event.t.abs() < 1.0e-10);
     }
 }

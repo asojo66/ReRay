@@ -2,7 +2,7 @@ mod math;
 mod scene;
 
 use macroquad::prelude::*;
-use math::{Camera, Vec3};
+use math::{Camera, PhysicsMode, Vec3};
 use rayon::prelude::*;
 use scene::{default_scene, render_pixel};
 
@@ -38,6 +38,7 @@ async fn main() {
     texture.set_filter(FilterMode::Nearest);
     let mut time = START_TIME;
     let mut paused = false;
+    let mut mode = PhysicsMode::Relativistic;
 
     loop {
         let frame_delta = get_frame_time() as f64;
@@ -59,13 +60,22 @@ async fn main() {
         if is_key_pressed(KeyCode::Space) {
             paused = !paused;
         }
-        if is_key_down(KeyCode::PageDown) {
+        if is_key_pressed(KeyCode::Key1) {
+            mode = PhysicsMode::Instantaneous;
+        } else if is_key_pressed(KeyCode::Key2) {
+            mode = PhysicsMode::Galilean;
+        } else if is_key_pressed(KeyCode::Key3) {
+            mode = PhysicsMode::RelativisticInstantaneous;
+        } else if is_key_pressed(KeyCode::Key4) {
+            mode = PhysicsMode::Relativistic;
+        }
+        if is_key_down(KeyCode::Comma) {
             time -= frame_delta;
         }
-        if is_key_down(KeyCode::PageUp) {
+        if is_key_down(KeyCode::Period) {
             time += frame_delta;
         }
-        if !paused && !is_key_down(KeyCode::PageDown) && !is_key_down(KeyCode::PageUp) {
+        if !paused && !is_key_down(KeyCode::Comma) && !is_key_down(KeyCode::Period) {
             time += frame_delta;
         }
         if time > END_TIME {
@@ -80,7 +90,7 @@ async fn main() {
             .for_each(|(y, row)| {
                 let source_y = HEIGHT - 1 - y;
                 for x in 0..WIDTH {
-                    let pixel = render_pixel(camera.ray(x, source_y, time), &objects);
+                    let pixel = render_pixel(camera.ray(x, source_y, time), &objects, mode);
                     let offset = x * 4;
                     row[offset..offset + 4].copy_from_slice(&pixel);
                 }
@@ -100,8 +110,9 @@ async fn main() {
         );
         draw_text(
             &format!(
-                "t = {time:.2}   {}   WASD/Shift/Ctrl: move   Arrows: look",
-                if paused { "PAUSED" } else { "LIVE" }
+                "t={time:.2} {} | {} | 1-4 mode | ,/. time | WASD move | Shift/Ctrl up/down | Arrows look",
+                if paused { "PAUSED" } else { "LIVE" },
+                mode.label()
             ),
             12.0,
             28.0,
