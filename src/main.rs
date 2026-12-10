@@ -1,11 +1,12 @@
+mod gpu;
 mod math;
 mod scene;
 
+use gpu::GpuRenderer;
 use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui, Ui};
 use math::{Camera, PhysicsMode, Vec3, C};
-use rayon::prelude::*;
-use scene::{default_scene, render_pixel, Cube, Plane, Rectangle, SceneObject, Sphere};
+use scene::{default_scene, Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
 use std::ops::Range;
 
 const WIDTH: usize = 560;
@@ -31,6 +32,10 @@ fn window_conf() -> Conf {
         window_width: (WIDTH * 2) as i32,
         window_height: (HEIGHT * 2) as i32,
         window_resizable: true,
+        platform: macroquad::window::miniquad::conf::Platform {
+            apple_gfx_api: macroquad::window::miniquad::conf::AppleGfxApi::Metal,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -51,17 +56,16 @@ async fn main() {
     let mut end_time = END_TIME;
     let mut start_time_text = START_TIME.to_string();
     let mut end_time_text = END_TIME.to_string();
-    let mut render_scale = 50.0_f32;
+    let mut render_scale = 200.0_f32;
     let mut objects = default_scene(light_speed as f64);
     let mut editor_tab = EditorTab::Display;
     let mut menu_open = false;
     let mut menu_width = 420.0_f32;
     let mut resizing_menu = false;
-    let mut pixels = vec![0_u8; 4];
     let mut render_width = 1;
     let mut render_height = 1;
-    let mut texture = Texture2D::from_rgba8(1, 1, &pixels);
-    texture.set_filter(FilterMode::Nearest);
+    let mut gpu_renderer = GpuRenderer::new(render_width, render_height)
+        .expect("Failed to initialize the GPU raytracer shader");
     let mut render_dirty = true;
     let mut time = start_time;
     let mut paused = true;
@@ -172,9 +176,7 @@ async fn main() {
             render_width = target_width;
             render_height = target_height;
             camera.set_resolution(render_width, render_height);
-            pixels = vec![0_u8; render_width * render_height * 4];
-            texture = Texture2D::from_rgba8(render_width as u16, render_height as u16, &pixels);
-            texture.set_filter(FilterMode::Nearest);
+            gpu_renderer.resize(render_width, render_height);
             render_dirty = true;
         }
 
@@ -184,33 +186,19 @@ async fn main() {
             ray_speed as f64
         };
         if render_dirty {
-            pixels
-                .par_chunks_mut(render_width * 4)
-                .enumerate()
-                .for_each(|(y, row)| {
-                    let source_y = render_height - 1 - y;
-                    for x in 0..render_width {
-                        let ray = camera.ray(x, source_y, time, effective_ray_speed);
-                        let pixel = render_pixel(ray, &objects, mode, light_speed as f64);
-                        let offset = x * 4;
-                        row[offset..offset + 4].copy_from_slice(&pixel);
-                    }
-                });
-            texture.update_from_bytes(render_width as u32, render_height as u32, &pixels);
+            gpu_renderer.render(
+                &camera,
+                &objects,
+                mode,
+                light_speed as f64,
+                effective_ray_speed,
+                time,
+            );
             render_dirty = false;
         }
 
         clear_background(BLACK);
-        draw_texture_ex(
-            &texture,
-            0.0,
-            0.0,
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(vec2(screen_width(), screen_height())),
-                ..Default::default()
-            },
-        );
+        gpu_renderer.draw(screen_width(), screen_height());
         if menu_open {
             draw_text(
                 &format!(
@@ -403,49 +391,53 @@ async fn main() {
                         }
                         EditorTab::Objects => {
                             ui.label(None, "Add object");
-                            if ui.button(None, "Add sphere") {
-                                object_to_add = Some(SceneObject::Sphere(Sphere::new(
-                                    Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
-                                    1.0,
-                                    0.0,
-                                    0.0,
-                                    Vec3::default(),
-                                    Vec3::new(0.2, 0.7, 1.0),
-                                )));
-                            }
-                            if ui.button(None, "Add plane") {
-                                object_to_add = Some(SceneObject::Plane(Plane::new(
-                                    Vec3::new(0.0, 0.0, 1.0),
-                                    -1.0,
-                                    Vec3::default(),
-                                    0.0,
-                                    0.0,
-                                    Vec3::default(),
-                                    Vec3::new(0.8, 0.8, 0.8),
-                                )));
-                            }
-                            if ui.button(None, "Add rectangle") {
-                                object_to_add = Some(SceneObject::Rectangle(Rectangle::new(
-                                    Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
-                                    Vec3::new(0.0, 0.0, 1.0),
-                                    2.0,
-                                    2.0,
-                                    Vec3::default(),
-                                    0.0,
-                                    0.0,
-                                    Vec3::default(),
-                                    Vec3::new(1.0, 0.7, 0.2),
-                                )));
-                            }
-                            if ui.button(None, "Add cube") {
-                                object_to_add = Some(SceneObject::Cube(Cube::new(
-                                    Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
-                                    Vec3::default(),
-                                    0.0,
-                                    0.0,
-                                    Vec3::new(2.0, 2.0, 2.0),
-                                    Vec3::new(0.2, 0.9, 0.3),
-                                )));
+                            if objects.len() >= MAX_SCENE_OBJECTS {
+                                ui.label(None, "GPU scene limit reached (32 objects).");
+                            } else {
+                                if ui.button(None, "Add sphere") {
+                                    object_to_add = Some(SceneObject::Sphere(Sphere::new(
+                                        Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
+                                        1.0,
+                                        0.0,
+                                        0.0,
+                                        Vec3::default(),
+                                        Vec3::new(0.2, 0.7, 1.0),
+                                    )));
+                                }
+                                if ui.button(None, "Add plane") {
+                                    object_to_add = Some(SceneObject::Plane(Plane::new(
+                                        Vec3::new(0.0, 0.0, 1.0),
+                                        -1.0,
+                                        Vec3::default(),
+                                        0.0,
+                                        0.0,
+                                        Vec3::default(),
+                                        Vec3::new(0.8, 0.8, 0.8),
+                                    )));
+                                }
+                                if ui.button(None, "Add rectangle") {
+                                    object_to_add = Some(SceneObject::Rectangle(Rectangle::new(
+                                        Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
+                                        Vec3::new(0.0, 0.0, 1.0),
+                                        2.0,
+                                        2.0,
+                                        Vec3::default(),
+                                        0.0,
+                                        0.0,
+                                        Vec3::default(),
+                                        Vec3::new(1.0, 0.7, 0.2),
+                                    )));
+                                }
+                                if ui.button(None, "Add cube") {
+                                    object_to_add = Some(SceneObject::Cube(Cube::new(
+                                        Vec3::new(7.0 + objects.len() as f64, 0.0, 1.0),
+                                        Vec3::default(),
+                                        0.0,
+                                        0.0,
+                                        Vec3::new(2.0, 2.0, 2.0),
+                                        Vec3::new(0.2, 0.9, 0.3),
+                                    )));
+                                }
                             }
 
                             ui.separator();

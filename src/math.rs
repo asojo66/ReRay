@@ -1,3 +1,6 @@
+// The CPU intersection path remains available to unit tests as a reference implementation.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 pub const C: f64 = 5.0;
@@ -431,6 +434,15 @@ impl Camera {
             ),
             direction,
             ray_speed,
+        )
+    }
+
+    pub fn gpu_ray_parameters(&self) -> (Vec3, Vec3, Vec3, Vec3) {
+        (
+            self.position,
+            self.ray_plane_origin,
+            self.ray_step_x,
+            self.ray_step_y,
         )
     }
 

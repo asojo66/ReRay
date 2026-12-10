@@ -1,4 +1,9 @@
+// The CPU intersection path remains available to unit tests as a reference implementation.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use crate::math::{PhysicsMode, Ray, Rotation, Vec3, PI};
+
+pub const MAX_SCENE_OBJECTS: usize = 32;
 
 #[derive(Clone, Copy)]
 pub struct Hit {
