@@ -343,7 +343,7 @@ impl Ray {
 pub struct Camera {
     position: Vec3,
     focal: Vec3,
-    fov: f64,
+    pub fov: f64,
     height: usize,
     aspect_ratio: f64,
     u: Vec3,
@@ -446,7 +446,7 @@ impl Camera {
         )
     }
 
-    fn update_ray_plane(&mut self) {
+    pub fn update_ray_plane(&mut self) {
         let width = self.height as f64 * self.aspect_ratio;
         let lx = 2.0 * self.focal.norm() * (self.fov * PI / 360.0).tan();
         let ly = lx / self.aspect_ratio;

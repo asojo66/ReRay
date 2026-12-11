@@ -292,6 +292,21 @@ async fn main() {
                                 None,
                                 &format!("Internal resolution: {render_width} x {render_height}"),
                             );
+                            ui.label(None, "FOV");
+                            let mut fov_f32 = camera.fov as f32;
+                            let changed = slider(
+                                ui,
+                                hash!("camera_fov"),
+                                "Camera FOV (degrees)",
+                                50.0..179.0,
+                                &mut fov_f32,
+                            );
+
+                            if changed {
+                                camera.fov = fov_f32 as f64;
+                                camera.update_ray_plane();
+                                render_dirty = true;
+                            }
                         }
                         EditorTab::Physics => {
                             ui.label(None, "Propagation mode");
