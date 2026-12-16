@@ -450,6 +450,17 @@ impl SceneObject {
         }
     }
 
+    pub fn is_valid_for_mode(&self, mode: PhysicsMode, light_speed: f64) -> bool {
+        if matches!(
+            mode,
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous
+        ) {
+            let speed = self.velocity().norm();
+            return speed.is_finite() && speed < light_speed;
+        }
+        true
+    }
+
     pub fn refresh(&mut self) {
         match self {
             Self::Sphere(sphere) => sphere.refresh(),
@@ -486,6 +497,12 @@ fn nearest_hit(hits: impl Iterator<Item = Hit>) -> Option<Hit> {
 
 pub fn default_scene(light_speed: f64) -> Vec<SceneObject> {
     let c = light_speed;
+    let velocity_angle = -110.0 * PI / 180.0;
+    let superluminal_velocity = Vec3::new(
+        2.0 * c * velocity_angle.cos(),
+        2.0 * c * velocity_angle.sin(),
+        0.0,
+    );
     vec![
         SceneObject::Cube(Cube::new(
             Vec3::new(3.0, 4.0, 0.0),
@@ -502,6 +519,14 @@ pub fn default_scene(light_speed: f64) -> Vec<SceneObject> {
             0.0,
             Vec3::new(3.0, 2.0, 3.0),
             Vec3::new(1.0, 1.0, 0.0),
+        )),
+        SceneObject::Sphere(Sphere::new(
+            Vec3::new(0.0, -10.0, 1.0) + superluminal_velocity,
+            0.75,
+            0.0,
+            0.0,
+            superluminal_velocity,
+            Vec3::new(0.1, 0.8, 1.0),
         )),
         SceneObject::Plane(Plane::new(
             Vec3::new(0.0, 0.0, 1.0),
@@ -524,6 +549,7 @@ pub fn render_pixel(
     nearest_hit(
         objects
             .iter()
+            .filter(|object| object.is_valid_for_mode(mode, light_speed))
             .filter_map(|object| object.hit(ray, mode, light_speed)),
     )
     .map_or([0, 0, 0, 255], |hit| hit.color.clamp_color())
@@ -531,8 +557,8 @@ pub fn render_pixel(
 
 #[cfg(test)]
 mod tests {
-    use super::{render_pixel, Hittable, Rectangle, SceneObject, Sphere};
-    use crate::math::{PhysicsMode, Ray, Vec3, Vec4, C};
+    use super::{default_scene, render_pixel, Hittable, Rectangle, SceneObject, Sphere};
+    use crate::math::{Camera, PhysicsMode, Ray, Vec3, Vec4, C};
 
     #[test]
     fn sphere_intersects_forward_ray() {
@@ -592,6 +618,155 @@ mod tests {
         // Looking backward from t=2, the sphere was at x=6 when the ray reached x=5.
         assert!((finite_hit.distance - 5.0).abs() < 1.0e-10);
         assert!((instantaneous_hit.distance - 6.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn superluminal_galilean_motion_produces_two_finite_speed_images() {
+        let ray_speed = 5.0;
+        let velocity = Vec3::new(10.0, 0.0, 0.0);
+        let angle = 20.0_f64.to_radians();
+        let direction_for = |angle: f64, branch: f64| {
+            let object_direction = Vec3::new(angle.cos(), angle.sin(), 0.0);
+            let projected_velocity = velocity.dot(object_direction);
+            let discriminant = ray_speed * ray_speed - velocity.norm_squared()
+                + projected_velocity * projected_velocity;
+            let distance = projected_velocity + branch * discriminant.sqrt();
+            Ray::new(
+                Vec4::default(),
+                (object_direction * distance - velocity) / ray_speed,
+                ray_speed,
+            )
+        };
+        let directions = [-1.0, 1.0].map(|branch| direction_for(angle, branch).direction);
+        assert!(directions[0].dot(directions[1]) < 0.0);
+
+        let sphere = Sphere::new(
+            Vec3::new(angle.cos() * 10.0, angle.sin() * 10.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            velocity,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let angular_step = 0.01;
+        let temporal_slopes = [-1.0, 1.0].map(|branch| {
+            let before = sphere
+                .hit(
+                    direction_for(angle - angular_step, branch),
+                    PhysicsMode::Galilean,
+                    C,
+                )
+                .unwrap()
+                .distance;
+            let after = sphere
+                .hit(
+                    direction_for(angle + angular_step, branch),
+                    PhysicsMode::Galilean,
+                    C,
+                )
+                .unwrap()
+                .distance;
+            after - before
+        });
+        assert!(temporal_slopes[0] * temporal_slopes[1] < 0.0);
+
+        let objects = [SceneObject::Sphere(sphere)];
+        let finite_images = directions.map(|direction| {
+            render_pixel(
+                Ray::new(Vec4::default(), direction, ray_speed),
+                &objects,
+                PhysicsMode::Galilean,
+                C,
+            )
+        });
+        let instantaneous_images = directions.map(|direction| {
+            render_pixel(
+                Ray::new(Vec4::default(), direction, ray_speed),
+                &objects,
+                PhysicsMode::Instantaneous,
+                C,
+            )
+        });
+
+        assert_ne!(finite_images[0], [0, 0, 0, 255]);
+        assert_eq!(finite_images[0], finite_images[1]);
+        assert_eq!(instantaneous_images, [[0, 0, 0, 255]; 2]);
+    }
+
+    #[test]
+    fn default_scene_superluminal_sphere_is_visible_on_both_image_branches() {
+        let objects = default_scene(C);
+        let sphere = objects
+            .iter()
+            .find_map(|object| match object {
+                SceneObject::Sphere(sphere) if sphere.speed.norm() > C => Some(sphere),
+                _ => None,
+            })
+            .expect("default scene should include a superluminal sphere");
+        let camera_position = Vec3::new(0.0, 0.0, 1.0);
+        let observation_time = -1.0;
+        let velocity = sphere.speed;
+        let object_direction =
+            (sphere.position - (camera_position - velocity * observation_time)).normalized();
+        let projected_velocity = velocity.dot(object_direction);
+        let discriminant =
+            C * C - velocity.norm_squared() + projected_velocity * projected_velocity;
+        let directions = [-1.0, 1.0].map(|branch| {
+            let distance = projected_velocity + branch * discriminant.sqrt();
+            (object_direction * distance - velocity) / C
+        });
+        let camera = Camera::new(
+            camera_position,
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            120.0,
+            240,
+            560.0 / 240.0,
+        );
+
+        for direction in directions {
+            let view = camera.view_coordinates(direction);
+            let ray = Ray::new(
+                Vec4::new(
+                    camera_position.x,
+                    camera_position.y,
+                    camera_position.z,
+                    observation_time,
+                ),
+                direction,
+                C,
+            );
+            assert!(view.z > 0.0);
+            assert!(view.x.abs() < view.z * (120.0_f64.to_radians() / 2.0).tan());
+            let sphere_hit = sphere.hit(ray, PhysicsMode::Galilean, C).unwrap();
+            assert_eq!(
+                render_pixel(ray, &objects, PhysicsMode::Galilean, C),
+                sphere_hit.color.clamp_color()
+            );
+        }
+    }
+
+    #[test]
+    fn lorentz_reference_render_ignores_superluminal_objects() {
+        let sphere = Sphere::new(
+            Vec3::new(5.0, 0.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            Vec3::new(2.0 * C, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let objects = [SceneObject::Sphere(sphere)];
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C);
+
+        assert_ne!(
+            render_pixel(ray, &objects, PhysicsMode::Galilean, C),
+            [0, 0, 0, 255]
+        );
+        assert_eq!(
+            render_pixel(ray, &objects, PhysicsMode::Relativistic, C),
+            [0, 0, 0, 255]
+        );
     }
 
     #[test]

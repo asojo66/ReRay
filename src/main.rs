@@ -7,6 +7,7 @@ use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui, Ui};
 use math::{Camera, PhysicsMode, Vec3, C};
 use scene::{default_scene, Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
+use std::collections::HashMap;
 use std::ops::Range;
 
 const WIDTH: usize = 560;
@@ -15,6 +16,7 @@ const START_TIME: f64 = -1.0;
 const END_TIME: f64 = 3.0;
 const CAMERA_MOVE_SPEED: f64 = 4.0;
 const CAMERA_TURN_SPEED: f64 = 1.5;
+const CAMERA_MOUSE_SENSITIVITY: f64 = 0.003;
 const MAX_RENDER_PIXELS: usize = 4_000_000;
 const MENU_X: f32 = 10.0;
 const MENU_Y: f32 = 34.0;
@@ -70,13 +72,28 @@ async fn main() {
     let mut time = start_time;
     let mut paused = true;
     let mut mode = PhysicsMode::Instantaneous;
+    let mut suppress_mouse_delta = true;
+    let mut numeric_inputs = HashMap::new();
+    set_cursor_grab(true);
+    show_mouse(false);
 
     loop {
+        if is_key_pressed(KeyCode::Escape) {
+            set_cursor_grab(false);
+            show_mouse(true);
+            break;
+        }
         let frame_delta = get_frame_time() as f64;
         let time_delta = scaled_time_delta(frame_delta, is_key_down(KeyCode::F));
         let mut frame_time_changed = false;
-        if is_key_pressed(KeyCode::M) {
+        let menu_toggled = is_key_pressed(KeyCode::M);
+        if menu_toggled {
             menu_open = !menu_open;
+            set_cursor_grab(!menu_open);
+            show_mouse(menu_open);
+            if !menu_open {
+                suppress_mouse_delta = true;
+            }
         }
         let menu_height = (screen_height() - MENU_Y - 10.0).max(120.0);
         let resize_handle = Rect::new(
@@ -110,11 +127,23 @@ async fn main() {
             let falling = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             let yaw_axis = key_axis(KeyCode::Left, KeyCode::Right);
             let pitch_axis = key_axis(KeyCode::Up, KeyCode::Down);
+            let mouse_delta = if suppress_mouse_delta {
+                vec2(0.0, 0.0)
+            } else {
+                mouse_delta_position()
+            };
+            suppress_mouse_delta = false;
+            let mouse_yaw =
+                mouse_delta.x as f64 * screen_width() as f64 * 0.5 * CAMERA_MOUSE_SENSITIVITY;
+            let mouse_pitch =
+                mouse_delta.y as f64 * screen_height() as f64 * 0.5 * CAMERA_MOUSE_SENSITIVITY;
             if forward != 0.0
                 || right != 0.0
                 || rising != falling
                 || yaw_axis != 0.0
                 || pitch_axis != 0.0
+                || mouse_yaw != 0.0
+                || mouse_pitch != 0.0
             {
                 render_dirty = true;
             }
@@ -125,8 +154,8 @@ async fn main() {
                 _ => 0.0,
             };
             camera.move_vertical(vertical, CAMERA_MOVE_SPEED * frame_delta);
-            let yaw = yaw_axis * CAMERA_TURN_SPEED * frame_delta;
-            let pitch = pitch_axis * CAMERA_TURN_SPEED * frame_delta;
+            let yaw = yaw_axis * CAMERA_TURN_SPEED * frame_delta + mouse_yaw;
+            let pitch = pitch_axis * CAMERA_TURN_SPEED * frame_delta + mouse_pitch;
             camera.rotate(yaw, pitch);
 
             if is_key_pressed(KeyCode::Space) {
@@ -185,6 +214,10 @@ async fn main() {
         } else {
             ray_speed as f64
         };
+        let ignored_objects = objects
+            .iter()
+            .filter(|object| !object.is_valid_for_mode(mode, light_speed as f64))
+            .count();
         if render_dirty {
             gpu_renderer.render(
                 &camera,
@@ -222,6 +255,7 @@ async fn main() {
                 render_width,
                 render_height,
                 render_scale,
+                ignored_objects,
             );
         }
         let fps_text = format!("FPS: {}", get_fps());
@@ -287,6 +321,7 @@ async fn main() {
                                 "Render scale (%)",
                                 25.0..200.0,
                                 &mut render_scale,
+                                &mut numeric_inputs,
                             );
                             ui.label(
                                 None,
@@ -300,6 +335,7 @@ async fn main() {
                                 "Camera FOV (degrees)",
                                 50.0..179.0,
                                 &mut fov_f32,
+                                &mut numeric_inputs,
                             );
 
                             if changed {
@@ -333,6 +369,7 @@ async fn main() {
                                 "Light speed c",
                                 1.0..20.0,
                                 &mut light_speed,
+                                &mut numeric_inputs,
                             );
                             render_dirty |= slider(
                                 ui,
@@ -340,6 +377,7 @@ async fn main() {
                                 "Galilean ray speed",
                                 0.1..20.0,
                                 &mut ray_speed,
+                                &mut numeric_inputs,
                             );
                             ui.input_text(
                                 hash!("initial_time_input"),
@@ -381,16 +419,12 @@ async fn main() {
                                 },
                             );
                             ui.label(None, "Hold F to run the simulation at 2x speed.");
-                            if matches!(
-                                mode,
-                                PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous
-                            ) && objects
-                                .iter()
-                                .any(|object| object.velocity().norm() >= light_speed as f64)
-                            {
+                            if ignored_objects > 0 {
                                 ui.label(
                                     None,
-                                    "Warning: Lorentz modes require every object speed to be below c.",
+                                    &format!(
+                                        "Warning: {ignored_objects} object(s) ignored in Lorentz modes; speed must be below c."
+                                    ),
                                 );
                             }
                             if ui.button(
@@ -461,12 +495,30 @@ async fn main() {
                                 ui.label(None, "No objects in the scene.");
                             }
                             for (index, object) in objects.iter_mut().enumerate() {
-                                let title = format!("{}: {}", index + 1, object.kind());
+                                let ignored =
+                                    !object.is_valid_for_mode(mode, light_speed as f64);
+                                let title = if ignored {
+                                    format!("{}: {} [IGNORED: v >= c]", index + 1, object.kind())
+                                } else {
+                                    format!("{}: {}", index + 1, object.kind())
+                                };
                                 ui.tree_node(hash!(index, "object_expander"), &title, |ui| {
+                                    if ignored {
+                                        ui.label(
+                                            None,
+                                            "Ignored in Lorentz modes: speed must be below c.",
+                                        );
+                                    }
                                     if ui.button(None, "Remove this object") {
                                         object_to_remove = Some(index);
                                     }
-                                    if edit_object(ui, index, object, light_speed) {
+                                    if edit_object(
+                                        ui,
+                                        index,
+                                        object,
+                                        light_speed,
+                                        &mut numeric_inputs,
+                                    ) {
                                         object.refresh();
                                         render_dirty = true;
                                     }
@@ -496,15 +548,18 @@ async fn main() {
 
 fn render_dimensions(window_width: f32, window_height: f32, scale_percent: f32) -> (usize, usize) {
     let scale = (scale_percent / 100.0).clamp(0.25, 2.0) as f64;
-    let mut width = (window_width as f64 * scale).round().max(1.0) as usize;
-    let mut height = (window_height as f64 * scale).round().max(1.0) as usize;
-    let pixel_count = width.saturating_mul(height);
-    if pixel_count > MAX_RENDER_PIXELS {
-        let correction = (MAX_RENDER_PIXELS as f64 / pixel_count as f64).sqrt();
-        width = (width as f64 * correction).floor().max(1.0) as usize;
-        height = (height as f64 * correction).floor().max(1.0) as usize;
+    let mut width = (window_width as f64 * scale).round().max(1.0);
+    let mut height = (window_height as f64 * scale).round().max(1.0);
+    let pixel_count = width * height;
+    if pixel_count > MAX_RENDER_PIXELS as f64 {
+        let correction = (MAX_RENDER_PIXELS as f64 / pixel_count).sqrt();
+        width = (width * correction).floor().max(1.0);
+        height = (height * correction).floor().max(1.0);
     }
-    (width.min(u16::MAX as usize), height.min(u16::MAX as usize))
+    (
+        (width as usize).min(u16::MAX as usize),
+        (height as usize).min(u16::MAX as usize),
+    )
 }
 
 fn draw_resize_handle(rect: Rect, active: bool) {
@@ -596,8 +651,9 @@ fn draw_hidden_menu_hud(
     render_width: usize,
     render_height: usize,
     render_scale: f32,
+    ignored_objects: usize,
 ) {
-    let lines = [
+    let mut lines = vec![
         format!(
             "t={time:.2} {} | {} | Render: {render_width}x{render_height} ({render_scale:.0}%)",
             if paused { "PAUSED" } else { "LIVE" },
@@ -606,6 +662,11 @@ fn draw_hidden_menu_hud(
         "Space: pause | ,/.: time | F: 2x | 1-4: physics | M: editor".to_owned(),
         "WASD: move | Shift/Ctrl: up/down | Arrows: look".to_owned(),
     ];
+    if ignored_objects > 0 {
+        lines.push(format!(
+            "WARNING: {ignored_objects} object(s) ignored in Lorentz modes (speed must be below c)."
+        ));
+    }
     let available_width = (screen_width() - 24.0).max(1.0);
     let font_size = lines
         .iter()
@@ -635,13 +696,72 @@ fn draw_hidden_menu_hud(
     }
 }
 
-fn slider(ui: &mut Ui, id: u64, label: &str, range: Range<f32>, value: &mut f32) -> bool {
-    let old = *value;
+fn slider(
+    ui: &mut Ui,
+    id: u64,
+    label: &str,
+    range: Range<f32>,
+    value: &mut f32,
+    numeric_inputs: &mut HashMap<u64, String>,
+) -> bool {
     let min = range.start;
     let max = range.end;
-    ui.slider(id, label, range, value);
-    *value = value.clamp(min, max);
-    (*value - old).abs() > f32::EPSILON
+    let slider_start = value.clamp(min, max);
+    let mut slider_value = slider_start;
+    ui.slider(id, label, range, &mut slider_value);
+
+    let input_id = numeric_input_id(id);
+    let mut changed = slider_value != slider_start;
+    if changed {
+        *value = slider_value;
+        numeric_inputs.insert(input_id, value.to_string());
+    }
+    let input = numeric_inputs
+        .entry(input_id)
+        .or_insert_with(|| value.to_string());
+    ui.input_text(input_id, "Value", input);
+    match input.trim().parse::<f32>() {
+        Ok(edited) => match validate_numeric_value(edited, label, min, max) {
+            Ok(()) => {
+                if edited != *value {
+                    *value = edited;
+                    changed = true;
+                }
+            }
+            Err(message) => ui.label(None, message),
+        },
+        Err(_) => ui.label(None, "Enter a valid finite number."),
+    }
+    changed
+}
+
+fn validate_numeric_value(value: f32, label: &str, min: f32, max: f32) -> Result<(), &'static str> {
+    if !value.is_finite() {
+        return Err("Enter a valid finite number.");
+    }
+    if value < min || value > max {
+        return Err("Value must be within the slider's range.");
+    }
+    if label == "Camera FOV (degrees)" && !(0.0 < value && value < 180.0) {
+        return Err("FOV must be greater than 0 and less than 180 degrees.");
+    }
+    if matches!(label, "Radius" | "Width" | "Height") && value < 0.01 {
+        return Err("Dimensions must be at least 0.01.");
+    }
+    if label.starts_with("Size ") && value < 0.01 {
+        return Err("Dimensions must be at least 0.01.");
+    }
+    if min >= 0.0 && max <= 1.0 && !(0.0..=1.0).contains(&value) {
+        return Err("Color components must be between 0 and 1.");
+    }
+    if min > 0.0 && value <= 0.0 {
+        return Err("Value must be greater than zero.");
+    }
+    Ok(())
+}
+
+fn numeric_input_id(id: u64) -> u64 {
+    hash!(id, "numeric_input")
 }
 
 fn parse_time_bounds(start: &str, end: &str) -> Result<(f64, f64), &'static str> {
@@ -659,28 +779,97 @@ fn parse_time_bounds(start: &str, end: &str) -> Result<(f64, f64), &'static str>
     if end <= start {
         return Err("Final time must be greater than initial time.");
     }
+    if start.abs() > f32::MAX as f64 || end.abs() > f32::MAX as f64 {
+        return Err("Time values must fit the renderer's numeric range.");
+    }
     Ok((start, end))
 }
 
-fn edit_scalar(ui: &mut Ui, id: u64, label: &str, value: &mut f64, min: f32, max: f32) -> bool {
+fn edit_scalar(
+    ui: &mut Ui,
+    id: u64,
+    label: &str,
+    value: &mut f64,
+    min: f32,
+    max: f32,
+    numeric_inputs: &mut HashMap<u64, String>,
+) -> bool {
     let mut edited = *value as f32;
-    let changed = slider(ui, id, label, min..max, &mut edited);
+    let changed = slider(ui, id, label, min..max, &mut edited, numeric_inputs);
     if changed {
         *value = edited as f64;
     }
     changed
 }
 
-fn edit_vec3(ui: &mut Ui, id: u64, label: &str, value: &mut Vec3, min: f32, max: f32) -> bool {
+fn edit_vec3(
+    ui: &mut Ui,
+    id: u64,
+    label: &str,
+    value: &mut Vec3,
+    min: f32,
+    max: f32,
+    numeric_inputs: &mut HashMap<u64, String>,
+) -> bool {
+    let original = *value;
     ui.label(None, label);
     let mut changed = false;
-    changed |= edit_scalar(ui, hash!(id, "x"), "x", &mut value.x, min, max);
-    changed |= edit_scalar(ui, hash!(id, "y"), "y", &mut value.y, min, max);
-    changed |= edit_scalar(ui, hash!(id, "z"), "z", &mut value.z, min, max);
+    let x_label = format!("{label} x");
+    let y_label = format!("{label} y");
+    let z_label = format!("{label} z");
+    changed |= edit_scalar(
+        ui,
+        hash!(id, "x"),
+        &x_label,
+        &mut value.x,
+        min,
+        max,
+        numeric_inputs,
+    );
+    changed |= edit_scalar(
+        ui,
+        hash!(id, "y"),
+        &y_label,
+        &mut value.y,
+        min,
+        max,
+        numeric_inputs,
+    );
+    changed |= edit_scalar(
+        ui,
+        hash!(id, "z"),
+        &z_label,
+        &mut value.z,
+        min,
+        max,
+        numeric_inputs,
+    );
+    if label == "Normal" {
+        if value.norm_squared() <= f64::EPSILON {
+            *value = original;
+            numeric_inputs.insert(numeric_input_id(hash!(id, "x")), original.x.to_string());
+            numeric_inputs.insert(numeric_input_id(hash!(id, "y")), original.y.to_string());
+            numeric_inputs.insert(numeric_input_id(hash!(id, "z")), original.z.to_string());
+            ui.label(None, "Normal must have nonzero length.");
+            return false;
+        }
+        if changed {
+            *value = value.normalized();
+            numeric_inputs.insert(numeric_input_id(hash!(id, "x")), value.x.to_string());
+            numeric_inputs.insert(numeric_input_id(hash!(id, "y")), value.y.to_string());
+            numeric_inputs.insert(numeric_input_id(hash!(id, "z")), value.z.to_string());
+        }
+    }
     changed
 }
 
-fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed: f32) -> bool {
+fn edit_object(
+    ui: &mut Ui,
+    index: usize,
+    object: &mut SceneObject,
+    light_speed: f32,
+    numeric_inputs: &mut HashMap<u64, String>,
+) -> bool {
     let id = hash!(index, "object");
     let mut changed = false;
     match object {
@@ -692,6 +881,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut sphere.position,
                 -30.0,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -700,6 +890,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut sphere.radius,
                 0.05,
                 20.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -708,6 +899,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut sphere.speed,
                 -light_speed,
                 light_speed,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -716,6 +908,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut sphere.omega1,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -724,8 +917,17 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut sphere.omega2,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
-            changed |= edit_vec3(ui, hash!(id, "color"), "Color", &mut sphere.color, 0.0, 1.0);
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "color"),
+                "Color",
+                &mut sphere.color,
+                0.0,
+                1.0,
+                numeric_inputs,
+            );
         }
         SceneObject::Plane(plane) => {
             changed |= edit_vec3(
@@ -735,6 +937,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.normal,
                 -1.0,
                 1.0,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -743,6 +946,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.constant,
                 -20.0,
                 20.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -751,6 +955,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.rotation_position,
                 -30.0,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -759,6 +964,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.speed,
                 -light_speed,
                 light_speed,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -767,6 +973,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.omega1,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -775,8 +982,17 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut plane.omega2,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
-            changed |= edit_vec3(ui, hash!(id, "color"), "Color", &mut plane.color, 0.0, 1.0);
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "color"),
+                "Color",
+                &mut plane.color,
+                0.0,
+                1.0,
+                numeric_inputs,
+            );
         }
         SceneObject::Rectangle(rectangle) => {
             changed |= edit_vec3(
@@ -786,6 +1002,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.position,
                 -30.0,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -794,6 +1011,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.normal,
                 -1.0,
                 1.0,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -802,6 +1020,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.width,
                 0.05,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -810,6 +1029,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.height,
                 0.05,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -818,6 +1038,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.rotation_position,
                 -30.0,
                 30.0,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -826,6 +1047,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.speed,
                 -light_speed,
                 light_speed,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -834,6 +1056,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.omega1,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -842,6 +1065,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.omega2,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
             changed |= edit_vec3(
                 ui,
@@ -850,6 +1074,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut rectangle.color,
                 0.0,
                 1.0,
+                numeric_inputs,
             );
         }
         SceneObject::Cube(cube) => {
@@ -860,8 +1085,17 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut cube.position,
                 -30.0,
                 30.0,
+                numeric_inputs,
             );
-            changed |= edit_vec3(ui, hash!(id, "size"), "Size", &mut cube.size, 0.05, 20.0);
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "size"),
+                "Size",
+                &mut cube.size,
+                0.05,
+                20.0,
+                numeric_inputs,
+            );
             changed |= edit_vec3(
                 ui,
                 hash!(id, "velocity"),
@@ -869,6 +1103,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut cube.speed,
                 -light_speed,
                 light_speed,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -877,6 +1112,7 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut cube.theta,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
             changed |= edit_scalar(
                 ui,
@@ -885,8 +1121,17 @@ fn edit_object(ui: &mut Ui, index: usize, object: &mut SceneObject, light_speed:
                 &mut cube.phi,
                 -3.14,
                 3.14,
+                numeric_inputs,
             );
-            changed |= edit_vec3(ui, hash!(id, "color"), "Color", &mut cube.color, 0.0, 1.0);
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "color"),
+                "Color",
+                &mut cube.color,
+                0.0,
+                1.0,
+                numeric_inputs,
+            );
         }
     }
     changed
@@ -903,7 +1148,10 @@ fn scaled_time_delta(frame_delta: f64, double_speed: bool) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_time_bounds, render_dimensions, scaled_time_delta, MAX_RENDER_PIXELS};
+    use super::{
+        parse_time_bounds, render_dimensions, scaled_time_delta, validate_numeric_value,
+        MAX_RENDER_PIXELS,
+    };
 
     #[test]
     fn fast_simulation_doubles_the_time_delta() {
@@ -925,6 +1173,21 @@ mod tests {
         assert!(parse_time_bounds("5", "4").is_err());
         assert!(parse_time_bounds("NaN", "10").is_err());
         assert!(parse_time_bounds("0", "inf").is_err());
+        assert!(parse_time_bounds("0", "1e100").is_err());
+    }
+
+    #[test]
+    fn numeric_inputs_are_limited_to_the_slider_range() {
+        assert!(validate_numeric_value(30.0, "Position", -30.0, 30.0).is_ok());
+        assert!(validate_numeric_value(500.0, "Position", -30.0, 30.0).is_err());
+        assert!(validate_numeric_value(0.5, "Radius", 0.05, 20.0).is_ok());
+        assert!(validate_numeric_value(0.0, "Radius", 0.05, 20.0).is_err());
+        assert!(validate_numeric_value(0.001, "Radius", 0.05, 1000.0).is_err());
+        assert!(validate_numeric_value(0.001, "Size x", 0.01, 1000.0).is_err());
+        assert!(validate_numeric_value(1.1, "Color", 0.0, 1.0).is_err());
+        assert!(validate_numeric_value(49.0, "Camera FOV (degrees)", 50.0, 179.0).is_err());
+        assert!(validate_numeric_value(180.0, "Camera FOV (degrees)", 50.0, 179.0).is_err());
+        assert!(validate_numeric_value(f32::INFINITY, "Position", -30.0, 30.0).is_err());
     }
 
     #[test]
@@ -934,5 +1197,10 @@ mod tests {
         let (width, height) = render_dimensions(3840.0, 2160.0, 200.0);
         assert!(width * height <= MAX_RENDER_PIXELS);
         assert!(((width as f64 / height as f64) - (3840.0 / 2160.0)).abs() < 0.002);
+
+        assert_eq!(
+            render_dimensions(1120.0, 480.0, 1000.0),
+            render_dimensions(1120.0, 480.0, 200.0)
+        );
     }
 }

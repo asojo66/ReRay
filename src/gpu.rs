@@ -526,6 +526,7 @@ impl GpuRenderer {
         time: f64,
     ) {
         let (position, ray_plane, step_x, step_y) = camera.gpu_ray_parameters();
+        let (a, b, c, d, e, f, object_count) = pack_scene(objects, mode, light_speed);
         self.material.set_uniform(
             "u_camera",
             vec4(
@@ -563,9 +564,8 @@ impl GpuRenderer {
         );
         self.material.set_uniform(
             "u_ray",
-            vec4(ray_speed as f32, objects.len() as f32, 0.0, 0.0),
+            vec4(ray_speed as f32, object_count as f32, 0.0, 0.0),
         );
-        let (a, b, c, d, e, f) = pack_scene(objects);
         self.material.set_uniform_array("u_a", &a);
         self.material.set_uniform_array("u_b", &b);
         self.material.set_uniform_array("u_c", &c);
@@ -615,6 +615,8 @@ fn gpu_vec4(x: f64, y: f64, z: f64, w: f64) -> Vec4 {
 
 fn pack_scene(
     objects: &[SceneObject],
+    mode: PhysicsMode,
+    light_speed: f64,
 ) -> (
     Vec<Vec4>,
     Vec<Vec4>,
@@ -622,6 +624,7 @@ fn pack_scene(
     Vec<Vec4>,
     Vec<Vec4>,
     Vec<Vec4>,
+    usize,
 ) {
     assert!(
         objects.len() <= MAX_SCENE_OBJECTS,
@@ -633,7 +636,13 @@ fn pack_scene(
     let mut d = a.clone();
     let mut e = a.clone();
     let mut f = a.clone();
-    for (index, object) in objects.iter().enumerate() {
+    let mut object_count = 0;
+    for object in objects
+        .iter()
+        .filter(|object| object.is_valid_for_mode(mode, light_speed))
+    {
+        let index = object_count;
+        object_count += 1;
         let (shape, second, pivot, velocity, color, omega1, omega2, kind) = match object {
             SceneObject::Sphere(sphere) => (
                 gpu_vec4(
@@ -703,7 +712,7 @@ fn pack_scene(
         e[index] = gpu_vec4(color.x, color.y, color.z, (-omega2).cos());
         f[index] = vec4((-omega2).sin() as f32, kind as f32, 0.0, 0.0);
     }
-    (a, b, c, d, e, f)
+    (a, b, c, d, e, f, object_count)
 }
 
 #[cfg(test)]
@@ -780,7 +789,7 @@ mod tests {
                 Vec3::new(0.4, 0.5, 0.6),
             )),
         ];
-        let (a, b, c, d, e, f) = pack_scene(&objects);
+        let (a, b, c, d, e, f, object_count) = pack_scene(&objects, PhysicsMode::Galilean, C);
 
         assert_eq!(a[0], vec4(1.0, 2.0, 3.0, 4.0));
         assert_eq!(a[1], vec4(0.0, 0.0, 1.0, -2.0));
@@ -795,5 +804,24 @@ mod tests {
             [1.0, 2.0, 3.0, 4.0]
         );
         assert_eq!(a.len(), MAX_SCENE_OBJECTS);
+        assert_eq!(object_count, objects.len());
+    }
+
+    #[test]
+    fn superluminal_objects_are_omitted_from_lorentz_scene_packing() {
+        let objects = [SceneObject::Sphere(Sphere::new(
+            Vec3::new(5.0, 0.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            Vec3::new(2.0 * C, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ))];
+
+        let galilean_count = pack_scene(&objects, PhysicsMode::Galilean, C).6;
+        let lorentz_count = pack_scene(&objects, PhysicsMode::Relativistic, C).6;
+
+        assert_eq!(galilean_count, 1);
+        assert_eq!(lorentz_count, 0);
     }
 }
