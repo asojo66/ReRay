@@ -18,6 +18,7 @@ precision highp float;
 precision highp int;
 uniform vec4 u_camera;
 uniform vec4 u_camera_velocity;
+uniform vec4 u_sky_color;
 uniform vec4 u_ray_plane;
 uniform vec4 u_step_x;
 uniform vec4 u_step_y;
@@ -182,6 +183,41 @@ vec4 nearer(vec4 current, vec4 candidate) {
         ? candidate : current;
 }
 
+float star_hash(vec2 value) {
+    value = fract(value * vec2(123.34, 456.21));
+    value += dot(value, value + 34.345);
+    return fract(value.x * value.y);
+}
+
+vec3 procedural_sky(vec3 direction) {
+    float longitude = atan(direction.y, direction.x);
+    float sky_z = clamp(direction.z, -1.0, 1.0);
+    // Uniform longitude/z cells have equal solid angle because dOmega = dLongitude * dz.
+    vec2 uv = vec2(longitude / (2.0 * PI) + 0.5, sky_z * 0.5 + 0.5);
+    vec2 grid = uv * vec2(256.0, 128.0);
+    vec2 cell = floor(grid);
+    if (star_hash(cell) > 0.08) return vec3(0.0);
+
+    vec2 center = 0.1 + 0.8 * vec2(
+        star_hash(cell + vec2(17.0, 31.0)),
+        star_hash(cell + vec2(53.0, 91.0))
+    );
+    float star_z = 2.0 * ((cell.y + center.y) / 128.0) - 1.0;
+    float star_longitude = 2.0 * PI * ((cell.x + center.x) / 256.0 - 0.5);
+    float star_radial = sqrt(max(0.0, 1.0 - star_z * star_z));
+    vec3 star_direction = vec3(
+        star_radial * cos(star_longitude),
+        star_radial * sin(star_longitude),
+        star_z
+    );
+    float angular_distance = acos(clamp(dot(normalize(direction), star_direction), -1.0, 1.0));
+    float radius = mix(0.0015, 0.0060, star_hash(cell + vec2(19.0, 47.0)));
+    float intensity = 1.0 - smoothstep(radius * 0.25, radius, angular_distance);
+    float temperature = star_hash(cell + vec2(71.0, 13.0));
+    vec3 color = mix(vec3(0.68, 0.82, 1.0), vec3(1.0, 0.78, 0.58), temperature);
+    return color * intensity * mix(0.45, 1.0, star_hash(cell + vec2(101.0, 7.0)));
+}
+
 void main() {
     float x = floor(gl_FragCoord.x);
     float y = floor(gl_FragCoord.y);
@@ -245,7 +281,11 @@ void main() {
         }
         closest = nearer(closest, candidate);
     }
-    gl_FragColor = vec4(max(closest.rgb, vec3(0.0)), 1.0);
+    vec3 pixel_color = max(closest.rgb, vec3(0.0));
+    if (closest.w < 0.0) {
+        pixel_color = u_ray.z > 1.5 ? u_sky_color.rgb : procedural_sky(ray.direction);
+    }
+    gl_FragColor = vec4(pixel_color, 1.0);
 }"#;
 
 const SHADER_METAL: &str = r#"
@@ -264,6 +304,7 @@ struct Uniforms {
     float4 _Time;
     float4 u_camera;
     float4 u_camera_velocity;
+    float4 u_sky_color;
     float4 u_ray_plane;
     float4 u_step_x;
     float4 u_step_y;
@@ -422,6 +463,42 @@ HitData nearer(HitData current, HitData candidate) {
         && (current.distance < 0.0 || candidate.distance < current.distance)
         ? candidate : current;
 }
+
+float star_hash(float2 value) {
+    value = fract(value * float2(123.34, 456.21));
+    value += dot(value, value + 34.345);
+    return fract(value.x * value.y);
+}
+
+float3 procedural_sky(float3 direction) {
+    float longitude = atan2(direction.y, direction.x);
+    float sky_z = clamp(direction.z, -1.0, 1.0);
+    // Uniform longitude/z cells have equal solid angle because dOmega = dLongitude * dz.
+    float2 uv = float2(longitude / (2.0 * PI) + 0.5, sky_z * 0.5 + 0.5);
+    float2 grid = uv * float2(256.0, 128.0);
+    float2 cell = floor(grid);
+    if (star_hash(cell) > 0.08) return float3(0.0);
+
+    float2 center = 0.1 + 0.8 * float2(
+        star_hash(cell + float2(17.0, 31.0)),
+        star_hash(cell + float2(53.0, 91.0))
+    );
+    float star_z = 2.0 * ((cell.y + center.y) / 128.0) - 1.0;
+    float star_longitude = 2.0 * PI * ((cell.x + center.x) / 256.0 - 0.5);
+    float star_radial = sqrt(max(0.0, 1.0 - star_z * star_z));
+    float3 star_direction = float3(
+        star_radial * cos(star_longitude),
+        star_radial * sin(star_longitude),
+        star_z
+    );
+    float angular_distance = acos(clamp(dot(normalize(direction), star_direction), -1.0, 1.0));
+    float radius = mix(0.0015, 0.0060, star_hash(cell + float2(19.0, 47.0)));
+    float intensity = 1.0 - smoothstep(radius * 0.25, radius, angular_distance);
+    float temperature = star_hash(cell + float2(71.0, 13.0));
+    float3 color = mix(float3(0.68, 0.82, 1.0), float3(1.0, 0.78, 0.58), temperature);
+    return color * intensity * mix(0.45, 1.0, star_hash(cell + float2(101.0, 7.0)));
+}
+
 fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
     float x = floor(in.position.x);
     float y = u.u_render.y - 1.0 - floor(in.position.y);
@@ -482,7 +559,11 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
         }
         closest = nearer(closest, candidate);
     }
-    return float4(max(closest.color, float3(0.0)), 1.0);
+    float3 pixel_color = max(closest.color, float3(0.0));
+    if (closest.distance < 0.0) {
+        pixel_color = u.u_ray.z > 1.5 ? u.u_sky_color.rgb : procedural_sky(ray.direction);
+    }
+    return float4(pixel_color, 1.0);
 }
 "#;
 
@@ -494,11 +575,27 @@ pub struct GpuRenderer {
     flip_y: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyboxMode {
+    Stars,
+    Solid,
+}
+
+impl SkyboxMode {
+    fn code(self) -> f32 {
+        match self {
+            Self::Stars => 1.0,
+            Self::Solid => 2.0,
+        }
+    }
+}
+
 impl GpuRenderer {
     pub fn new(width: usize, height: usize) -> Result<Self, macroquad::Error> {
         let uniforms = vec![
             UniformDesc::new("u_camera", UniformType::Float4),
             UniformDesc::new("u_camera_velocity", UniformType::Float4),
+            UniformDesc::new("u_sky_color", UniformType::Float4),
             UniformDesc::new("u_ray_plane", UniformType::Float4),
             UniformDesc::new("u_step_x", UniformType::Float4),
             UniformDesc::new("u_step_y", UniformType::Float4),
@@ -578,6 +675,8 @@ impl GpuRenderer {
         time: f64,
         compensate_center_delay: bool,
         camera_velocity: Vec3,
+        skybox_mode: SkyboxMode,
+        skybox_color: Vec3,
     ) {
         let (position, ray_plane, step_x, step_y) = camera.gpu_ray_parameters();
         let (a, b, c, d, e, f, object_count) = pack_scene(
@@ -635,7 +734,21 @@ impl GpuRenderer {
         );
         self.material.set_uniform(
             "u_ray",
-            vec4(ray_speed as f32, object_count as f32, 0.0, 0.0),
+            vec4(
+                ray_speed as f32,
+                object_count as f32,
+                skybox_mode.code(),
+                0.0,
+            ),
+        );
+        self.material.set_uniform(
+            "u_sky_color",
+            vec4(
+                skybox_color.x as f32,
+                skybox_color.y as f32,
+                skybox_color.z as f32,
+                1.0,
+            ),
         );
         self.material.set_uniform_array("u_a", &a);
         self.material.set_uniform_array("u_b", &b);
@@ -805,7 +918,7 @@ fn pack_scene(
 
 #[cfg(test)]
 mod tests {
-    use super::{mode_code, pack_scene};
+    use super::{mode_code, pack_scene, SkyboxMode};
     use crate::math::{Camera, PhysicsMode, Vec3, C};
     use crate::scene::{Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
     use macroquad::prelude::{vec3, vec4};
@@ -816,6 +929,26 @@ mod tests {
         assert_eq!(mode_code(PhysicsMode::Galilean), 1.0);
         assert_eq!(mode_code(PhysicsMode::RelativisticInstantaneous), 2.0);
         assert_eq!(mode_code(PhysicsMode::Relativistic), 3.0);
+    }
+
+    #[test]
+    fn skybox_modes_have_distinct_shader_codes() {
+        assert_eq!(SkyboxMode::Stars.code(), 1.0);
+        assert_eq!(SkyboxMode::Solid.code(), 2.0);
+    }
+
+    #[test]
+    fn procedural_star_grid_cells_have_uniform_solid_angle() {
+        let solid_angle_for_row = |row: usize| {
+            let z_min = -1.0 + 2.0 * row as f64 / 128.0;
+            let z_max = -1.0 + 2.0 * (row + 1) as f64 / 128.0;
+            (2.0 * std::f64::consts::PI / 256.0) * (z_max - z_min)
+        };
+        let expected = 4.0 * std::f64::consts::PI / (256.0 * 128.0);
+
+        for row in [0, 1, 31, 63, 95, 126, 127] {
+            assert!((solid_angle_for_row(row) - expected).abs() < 1.0e-14);
+        }
     }
 
     #[test]

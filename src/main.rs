@@ -2,7 +2,7 @@ mod gpu;
 mod math;
 mod scene;
 
-use gpu::GpuRenderer;
+use gpu::{GpuRenderer, SkyboxMode};
 use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui, Ui};
 use math::{Camera, PhysicsMode, Vec3, C};
@@ -81,6 +81,8 @@ async fn main() {
     let mut mode = PhysicsMode::Instantaneous;
     let mut center_delay_compensation = false;
     let mut camera_velocity_enabled = false;
+    let mut skybox_mode = SkyboxMode::Stars;
+    let mut skybox_color = Vec3::new(0.01, 0.015, 0.04);
     let mut last_camera_velocity = Vec3::default();
     let mut camera_motion_velocity = Vec3::default();
     let mut suppress_mouse_delta = true;
@@ -294,6 +296,8 @@ async fn main() {
                 time,
                 center_delay_compensation,
                 camera_velocity,
+                skybox_mode,
+                skybox_color,
             );
             render_dirty = false;
         }
@@ -395,6 +399,41 @@ async fn main() {
                                 &mut render_scale,
                                 &mut numeric_inputs,
                             );
+                            ui.label(None, "Background");
+                            if ui.button(
+                                None,
+                                if skybox_mode == SkyboxMode::Stars {
+                                    "[Procedural stars]"
+                                } else {
+                                    "Procedural stars"
+                                },
+                            ) {
+                                skybox_mode = SkyboxMode::Stars;
+                                render_dirty = true;
+                            }
+                            ui.same_line(0.0);
+                            if ui.button(
+                                None,
+                                if skybox_mode == SkyboxMode::Solid {
+                                    "[Solid color]"
+                                } else {
+                                    "Solid color"
+                                },
+                            ) {
+                                skybox_mode = SkyboxMode::Solid;
+                                render_dirty = true;
+                            }
+                            if skybox_mode == SkyboxMode::Solid {
+                                render_dirty |= edit_vec3(
+                                    ui,
+                                    hash!("skybox_color"),
+                                    "Sky color",
+                                    &mut skybox_color,
+                                    0.0,
+                                    1.0,
+                                    &mut numeric_inputs,
+                                );
+                            }
                             ui.label(
                                 None,
                                 &format!("Internal resolution: {render_width} x {render_height}"),
@@ -671,7 +710,6 @@ async fn main() {
             next_object_id += 1;
             render_dirty = true;
         }
-
         next_frame().await;
     }
 }
