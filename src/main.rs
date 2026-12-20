@@ -14,7 +14,11 @@ const WIDTH: usize = 560;
 const HEIGHT: usize = 240;
 const START_TIME: f64 = -1.0;
 const END_TIME: f64 = 3.0;
-const CAMERA_MOVE_SPEED: f64 = 4.0;
+const CAMERA_ACCELERATION: f64 = 24.0;
+const CAMERA_BRAKING: f64 = 18.0;
+const CAMERA_INITIAL_MAX_SPEED_FRACTION: f64 = 0.5;
+const CAMERA_MAX_SPEED_FRACTION: f64 = 0.99;
+const CAMERA_SPEED_WHEEL_STEP: f64 = 0.05;
 const CAMERA_TURN_SPEED: f64 = 1.5;
 const CAMERA_MOUSE_SENSITIVITY: f64 = 0.003;
 const MAX_RENDER_PIXELS: usize = 4_000_000;
@@ -53,6 +57,7 @@ async fn main() {
         WIDTH as f64 / HEIGHT as f64,
     );
     let mut light_speed = C as f32;
+    let mut camera_max_speed = light_speed as f64 * CAMERA_INITIAL_MAX_SPEED_FRACTION;
     let mut ray_speed = C as f32;
     let mut start_time = START_TIME;
     let mut end_time = END_TIME;
@@ -60,6 +65,8 @@ async fn main() {
     let mut end_time_text = END_TIME.to_string();
     let mut render_scale = 200.0_f32;
     let mut objects = default_scene(light_speed as f64);
+    let mut object_ids = (0..objects.len() as u64).collect::<Vec<_>>();
+    let mut next_object_id = object_ids.len() as u64;
     let mut editor_tab = EditorTab::Display;
     let mut menu_open = false;
     let mut menu_width = 420.0_f32;
@@ -72,6 +79,10 @@ async fn main() {
     let mut time = start_time;
     let mut paused = true;
     let mut mode = PhysicsMode::Instantaneous;
+    let mut center_delay_compensation = false;
+    let mut camera_velocity_enabled = false;
+    let mut last_camera_velocity = Vec3::default();
+    let mut camera_motion_velocity = Vec3::default();
     let mut suppress_mouse_delta = true;
     let mut numeric_inputs = HashMap::new();
     set_cursor_grab(true);
@@ -84,6 +95,8 @@ async fn main() {
             break;
         }
         let frame_delta = get_frame_time() as f64;
+        let movement_delta = frame_delta.clamp(0.0, 0.1);
+        let mut camera_movement_input = Vec3::default();
         let time_delta = scaled_time_delta(frame_delta, is_key_down(KeyCode::F));
         let mut frame_time_changed = false;
         let menu_toggled = is_key_pressed(KeyCode::M);
@@ -127,6 +140,15 @@ async fn main() {
             let falling = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
             let yaw_axis = key_axis(KeyCode::Left, KeyCode::Right);
             let pitch_axis = key_axis(KeyCode::Up, KeyCode::Down);
+            let (_, wheel_y) = mouse_wheel();
+            if wheel_y.abs() > f32::EPSILON {
+                camera_max_speed = adjust_camera_max_speed(
+                    camera_max_speed,
+                    wheel_y as f64,
+                    light_speed as f64,
+                    camera_velocity_enabled,
+                );
+            }
             let mouse_delta = if suppress_mouse_delta {
                 vec2(0.0, 0.0)
             } else {
@@ -147,13 +169,12 @@ async fn main() {
             {
                 render_dirty = true;
             }
-            camera.move_local(forward, right, CAMERA_MOVE_SPEED * frame_delta);
             let vertical = match (rising, falling) {
                 (true, false) => 1.0,
                 (false, true) => -1.0,
                 _ => 0.0,
             };
-            camera.move_vertical(vertical, CAMERA_MOVE_SPEED * frame_delta);
+            camera_movement_input = camera.movement_direction(forward, right, vertical);
             let yaw = yaw_axis * CAMERA_TURN_SPEED * frame_delta + mouse_yaw;
             let pitch = pitch_axis * CAMERA_TURN_SPEED * frame_delta + mouse_pitch;
             camera.rotate(yaw, pitch);
@@ -174,6 +195,14 @@ async fn main() {
                 mode = PhysicsMode::Relativistic;
                 render_dirty = true;
             }
+            if is_key_pressed(KeyCode::T) {
+                center_delay_compensation = !center_delay_compensation;
+                render_dirty = true;
+            }
+            if is_key_pressed(KeyCode::V) {
+                camera_velocity_enabled = !camera_velocity_enabled;
+                render_dirty = true;
+            }
             if is_key_down(KeyCode::Comma) {
                 time -= time_delta;
                 frame_time_changed = true;
@@ -190,7 +219,44 @@ async fn main() {
             time += time_delta;
             frame_time_changed = true;
         }
+        if camera_velocity_enabled {
+            camera_max_speed = camera_max_speed.min(camera_speed_limit(light_speed as f64));
+        }
+        camera_motion_velocity = update_camera_velocity(
+            camera_motion_velocity,
+            camera_movement_input,
+            movement_delta,
+            camera_max_speed,
+        );
+        let camera_motion_speed = camera_motion_velocity.norm();
+        if camera_motion_speed > camera_max_speed {
+            camera_motion_velocity = camera_motion_velocity.normalized() * camera_max_speed;
+        }
+        let camera_displacement = camera_motion_velocity * movement_delta;
+        camera.translate(camera_displacement);
+        if camera_displacement.norm() > 1.0e-8 {
+            render_dirty = true;
+        }
         render_dirty |= frame_time_changed;
+        let mut camera_velocity = if camera_velocity_enabled && mode.camera_velocity_applies() {
+            camera_motion_velocity
+        } else {
+            Vec3::default()
+        };
+        if matches!(
+            mode,
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous
+        ) {
+            let max_observer_speed = light_speed as f64 * 0.99;
+            let observer_speed = camera_velocity.norm();
+            if observer_speed > max_observer_speed {
+                camera_velocity = camera_velocity.normalized() * max_observer_speed;
+            }
+        }
+        if (camera_velocity - last_camera_velocity).norm() > 1.0e-5 {
+            render_dirty = true;
+        }
+        last_camera_velocity = camera_velocity;
         if time > end_time {
             time = start_time;
             render_dirty = true;
@@ -226,6 +292,8 @@ async fn main() {
                 light_speed as f64,
                 effective_ray_speed,
                 time,
+                center_delay_compensation,
+                camera_velocity,
             );
             render_dirty = false;
         }
@@ -256,6 +324,10 @@ async fn main() {
                 render_height,
                 render_scale,
                 ignored_objects,
+                center_delay_compensation,
+                camera_velocity_enabled,
+                camera_max_speed,
+                light_speed as f64,
             );
         }
         let fps_text = format!("FPS: {}", get_fps());
@@ -327,6 +399,15 @@ async fn main() {
                                 None,
                                 &format!("Internal resolution: {render_width} x {render_height}"),
                             );
+                            let camera_speed_status = if camera_velocity_enabled {
+                                format!(
+                                    "Camera max speed: {camera_max_speed:.3} / {:.3} (0.99c)",
+                                    camera_speed_limit(light_speed as f64)
+                                )
+                            } else {
+                                format!("Camera max speed: {camera_max_speed:.3} (uncapped)")
+                            };
+                            ui.label(None, &camera_speed_status);
                             ui.label(None, "FOV");
                             let mut fov_f32 = camera.fov as f32;
                             let changed = slider(
@@ -363,6 +444,37 @@ async fn main() {
                                 render_dirty = true;
                             }
                             ui.separator();
+                            if ui.button(
+                                None,
+                                if center_delay_compensation {
+                                    "T: Center delay compensation [ON]"
+                                } else {
+                                    "T: Center delay compensation [OFF]"
+                                },
+                            ) {
+                                center_delay_compensation = !center_delay_compensation;
+                                render_dirty = true;
+                            }
+                            ui.label(None, "Finite-speed modes only; keeps object centers aligned.");
+                            if ui.button(
+                                None,
+                                if camera_velocity_enabled {
+                                    "V: Camera velocity [ON]"
+                                } else {
+                                    "V: Camera velocity [OFF]"
+                                },
+                            ) {
+                                camera_velocity_enabled = !camera_velocity_enabled;
+                                render_dirty = true;
+                            }
+                            ui.label(
+                                None,
+                                "Galilean finite and Lorentz modes; composes observer and ray velocities.",
+                            );
+                            if matches!(mode, PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous) {
+                                ui.label(None, "Observer speed is capped at 0.99c in Lorentz modes.");
+                            }
+                            ui.separator();
                             render_dirty |= slider(
                                 ui,
                                 hash!("light_speed"),
@@ -371,6 +483,17 @@ async fn main() {
                                 &mut light_speed,
                                 &mut numeric_inputs,
                             );
+                            if camera_velocity_enabled {
+                                ui.label(
+                                    None,
+                                    &format!(
+                                        "Camera max speed range: 0 to {:.3} (0.99c)",
+                                        camera_speed_limit(light_speed as f64)
+                                    ),
+                                );
+                            } else {
+                                ui.label(None, "Camera max speed has no physical upper limit while V is OFF.");
+                            }
                             render_dirty |= slider(
                                 ui,
                                 hash!("ray_speed"),
@@ -502,7 +625,10 @@ async fn main() {
                                 } else {
                                     format!("{}: {}", index + 1, object.kind())
                                 };
-                                ui.tree_node(hash!(index, "object_expander"), &title, |ui| {
+                                ui.tree_node(
+                                    hash!(object_ids[index], "object_expander"),
+                                    &title,
+                                    |ui| {
                                     if ignored {
                                         ui.label(
                                             None,
@@ -514,7 +640,7 @@ async fn main() {
                                     }
                                     if edit_object(
                                         ui,
-                                        index,
+                                        object_ids[index],
                                         object,
                                         light_speed,
                                         &mut numeric_inputs,
@@ -522,12 +648,14 @@ async fn main() {
                                         object.refresh();
                                         render_dirty = true;
                                     }
-                                });
+                                    },
+                                );
                                 ui.separator();
                             }
                             if let Some(index) = object_to_remove {
                                 if index < objects.len() {
                                     objects.remove(index);
+                                    object_ids.remove(index);
                                     render_dirty = true;
                                 }
                             }
@@ -539,6 +667,8 @@ async fn main() {
         }
         if let Some(object) = object_to_add {
             objects.push(object);
+            object_ids.push(next_object_id);
+            next_object_id += 1;
             render_dirty = true;
         }
 
@@ -652,6 +782,10 @@ fn draw_hidden_menu_hud(
     render_height: usize,
     render_scale: f32,
     ignored_objects: usize,
+    center_delay_compensation: bool,
+    camera_velocity_enabled: bool,
+    camera_max_speed: f64,
+    light_speed: f64,
 ) {
     let mut lines = vec![
         format!(
@@ -661,6 +795,22 @@ fn draw_hidden_menu_hud(
         ),
         "Space: pause | ,/.: time | F: 2x | 1-4: physics | M: editor".to_owned(),
         "WASD: move | Shift/Ctrl: up/down | Arrows: look".to_owned(),
+        format!(
+            "T: center delay compensation {} (finite modes)",
+            if center_delay_compensation {
+                "ON"
+            } else {
+                "OFF"
+            }
+        ),
+        format!(
+            "V: camera velocity {} (Galilean finite / Lorentz)",
+            if camera_velocity_enabled { "ON" } else { "OFF" }
+        ),
+        format!(
+            "Wheel: camera max {camera_max_speed:.3}/{:.3} (0.99c)",
+            camera_speed_limit(light_speed)
+        ),
     ];
     if ignored_objects > 0 {
         lines.push(format!(
@@ -865,12 +1015,12 @@ fn edit_vec3(
 
 fn edit_object(
     ui: &mut Ui,
-    index: usize,
+    object_id: u64,
     object: &mut SceneObject,
     light_speed: f32,
     numeric_inputs: &mut HashMap<u64, String>,
 ) -> bool {
-    let id = hash!(index, "object");
+    let id = hash!(object_id, "object");
     let mut changed = false;
     match object {
         SceneObject::Sphere(sphere) => {
@@ -1137,6 +1287,55 @@ fn edit_object(
     changed
 }
 
+fn update_camera_velocity(current: Vec3, movement_input: Vec3, delta: f64, max_speed: f64) -> Vec3 {
+    if delta <= 0.0 {
+        return current;
+    }
+
+    let target = movement_input.normalized() * max_speed;
+    if target.norm_squared() <= f64::EPSILON {
+        let speed = current.norm();
+        if speed <= CAMERA_BRAKING * delta {
+            Vec3::default()
+        } else {
+            current * ((speed - CAMERA_BRAKING * delta) / speed)
+        }
+    } else {
+        let difference = target - current;
+        let difference_length = difference.norm();
+        let max_change = CAMERA_ACCELERATION * delta;
+        if difference_length <= max_change {
+            target
+        } else {
+            current + difference * (max_change / difference_length)
+        }
+    }
+}
+
+fn camera_speed_limit(light_speed: f64) -> f64 {
+    light_speed.max(0.0) * CAMERA_MAX_SPEED_FRACTION
+}
+
+fn adjust_camera_max_speed(
+    current: f64,
+    wheel_delta: f64,
+    light_speed: f64,
+    enforce_physical_limit: bool,
+) -> f64 {
+    let wheel_steps = if wheel_delta.abs() >= 10.0 {
+        wheel_delta / 120.0
+    } else {
+        wheel_delta
+    }
+    .clamp(-4.0, 4.0);
+    let updated = (current + wheel_steps * CAMERA_SPEED_WHEEL_STEP).max(0.0);
+    if enforce_physical_limit {
+        updated.min(camera_speed_limit(light_speed))
+    } else {
+        updated
+    }
+}
+
 fn key_axis(positive: KeyCode, negative: KeyCode) -> f64 {
     (if is_key_down(positive) { 1.0 } else { 0.0 })
         - (if is_key_down(negative) { 1.0 } else { 0.0 })
@@ -1149,14 +1348,40 @@ fn scaled_time_delta(frame_delta: f64, double_speed: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_time_bounds, render_dimensions, scaled_time_delta, validate_numeric_value,
-        MAX_RENDER_PIXELS,
+        adjust_camera_max_speed, camera_speed_limit, parse_time_bounds, render_dimensions,
+        scaled_time_delta, update_camera_velocity, validate_numeric_value, MAX_RENDER_PIXELS,
     };
+    use crate::math::Vec3;
 
     #[test]
     fn fast_simulation_doubles_the_time_delta() {
         assert_eq!(scaled_time_delta(0.25, false), 0.25);
         assert_eq!(scaled_time_delta(0.25, true), 0.5);
+    }
+
+    #[test]
+    fn camera_accelerates_and_brakes_gradually() {
+        let accelerated =
+            update_camera_velocity(Vec3::default(), Vec3::new(1.0, 0.0, 0.0), 0.1, 12.0);
+        let coasting = update_camera_velocity(accelerated, Vec3::default(), 0.1, 12.0);
+
+        assert!((accelerated.norm() - 2.4).abs() < 1.0e-10);
+        assert!((coasting.norm() - 0.6).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn mouse_wheel_changes_camera_max_speed_with_limits() {
+        assert!(adjust_camera_max_speed(2.5, 1.0, 5.0, false) > 2.5);
+        assert!(adjust_camera_max_speed(2.5, -1.0, 5.0, false) < 2.5);
+        assert!((adjust_camera_max_speed(2.5, 120.0, 5.0, false) - 2.55).abs() < 1.0e-10);
+        assert!((adjust_camera_max_speed(2.5, 60.0, 5.0, false) - 2.525).abs() < 1.0e-10);
+        assert!((adjust_camera_max_speed(2.5, 0.5, 5.0, false) - 2.525).abs() < 1.0e-10);
+        assert_eq!(adjust_camera_max_speed(100.0, 120.0, 5.0, false), 100.05);
+        assert_eq!(adjust_camera_max_speed(0.01, -120.0, 5.0, false), 0.0);
+        assert_eq!(adjust_camera_max_speed(4.94, 120.0, 5.0, true), 4.95);
+        assert_eq!(adjust_camera_max_speed(19.79, 120.0, 20.0, true), 19.8);
+        assert_eq!(camera_speed_limit(5.0), 4.95);
+        assert_eq!(camera_speed_limit(20.0), 19.8);
     }
 
     #[test]

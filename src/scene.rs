@@ -450,6 +450,54 @@ impl SceneObject {
         }
     }
 
+    pub fn center_at_time(&self, mode: PhysicsMode, light_speed: f64, time: f64) -> Option<Vec3> {
+        let (position, pivot, velocity, omega1, omega2) = match self {
+            Self::Sphere(sphere) => (
+                sphere.position,
+                sphere.position,
+                sphere.speed,
+                sphere.omega1,
+                sphere.omega2,
+            ),
+            Self::Plane(_) => return None,
+            Self::Rectangle(rectangle) => (
+                rectangle.position,
+                rectangle.rotation_position,
+                rectangle.speed,
+                rectangle.omega1,
+                rectangle.omega2,
+            ),
+            Self::Cube(cube) => (
+                cube.position,
+                cube.position,
+                cube.speed,
+                cube.theta,
+                cube.phi,
+            ),
+        };
+
+        let center = (position - pivot)
+            .rotate(Vec3::new(0.0, omega2, 0.0))
+            .rotate(Vec3::new(0.0, 0.0, omega1))
+            + pivot;
+        match mode {
+            PhysicsMode::Galilean | PhysicsMode::Instantaneous => Some(center + velocity * time),
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
+                let speed = velocity.norm();
+                if speed >= light_speed {
+                    return None;
+                }
+                if speed <= 1.0e-10 {
+                    return Some(center);
+                }
+                let axis = velocity / speed;
+                let gamma = 1.0 / (1.0 - (speed / light_speed).powi(2)).sqrt();
+                let parallel = axis * center.dot(axis);
+                Some(center - parallel + parallel / gamma + velocity * time)
+            }
+        }
+    }
+
     pub fn is_valid_for_mode(&self, mode: PhysicsMode, light_speed: f64) -> bool {
         if matches!(
             mode,
@@ -572,6 +620,80 @@ mod tests {
         );
         let ray = Ray::new(Vec4::new(0.0, 0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), C);
         assert!(sphere.hit(ray, PhysicsMode::Relativistic, C).is_some());
+    }
+
+    #[test]
+    fn galilean_center_tracks_its_observation_time() {
+        let sphere = SceneObject::Sphere(Sphere::new(
+            Vec3::new(5.0, 2.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            Vec3::new(1.0, -0.5, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ));
+
+        let center = sphere
+            .center_at_time(PhysicsMode::Galilean, C, 2.0)
+            .unwrap();
+        assert!((center - Vec3::new(7.0, 1.0, 0.0)).norm() < 1.0e-10);
+    }
+
+    #[test]
+    fn lorentz_center_includes_contraction_and_motion() {
+        let sphere = SceneObject::Sphere(Sphere::new(
+            Vec3::new(5.0, 2.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ));
+
+        let center = sphere
+            .center_at_time(PhysicsMode::Relativistic, C, 2.0)
+            .unwrap();
+        let gamma = 1.0 / (1.0_f64 - (3.0_f64 / C).powi(2)).sqrt();
+        assert!((center.x - (5.0 / gamma + 6.0)).abs() < 1.0e-10);
+        assert!((center.y - 2.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn center_delay_places_finite_rays_at_the_instantaneous_center() {
+        let camera_position = Vec3::new(0.0, 0.0, 0.0);
+        let observation_time = 2.0;
+        for mode in [PhysicsMode::Galilean, PhysicsMode::Relativistic] {
+            let object = SceneObject::Sphere(Sphere::new(
+                Vec3::new(5.0, 1.0, 0.0),
+                1.0,
+                0.0,
+                0.0,
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+            ));
+            let rest_center = match &object {
+                SceneObject::Sphere(sphere) => sphere.position,
+                _ => unreachable!(),
+            };
+            let center = object.center_at_time(mode, C, observation_time).unwrap();
+            let to_center = center - camera_position;
+            let distance = to_center.norm();
+            let ray_speed = C;
+            let ray = Ray::new(
+                Vec4::new(
+                    camera_position.x,
+                    camera_position.y,
+                    camera_position.z,
+                    observation_time + distance / ray_speed,
+                ),
+                to_center,
+                ray_speed,
+            );
+            let object_ray = ray.to_object_frame(object.velocity(), mode, C);
+            let hit_at_center = object_ray.at(distance / ray_speed);
+
+            assert!((hit_at_center - rest_center).norm() < 1.0e-10);
+        }
     }
 
     #[test]

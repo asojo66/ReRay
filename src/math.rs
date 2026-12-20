@@ -19,6 +19,13 @@ impl PhysicsMode {
         matches!(self, Self::Instantaneous | Self::RelativisticInstantaneous)
     }
 
+    pub fn camera_velocity_applies(self) -> bool {
+        matches!(
+            self,
+            Self::Galilean | Self::Relativistic | Self::RelativisticInstantaneous
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Relativistic => "LORENTZ",
@@ -262,6 +269,7 @@ impl LorentzBoost {
             displacement,
             time_per_parameter,
             distance_per_parameter: ray.distance_per_parameter,
+            camera_frame_prepared: ray.camera_frame_prepared,
         }
     }
 }
@@ -273,6 +281,7 @@ pub struct Ray {
     displacement: Vec3,
     time_per_parameter: f64,
     distance_per_parameter: f64,
+    camera_frame_prepared: bool,
 }
 
 impl Ray {
@@ -284,6 +293,7 @@ impl Ray {
             displacement: direction * ray_speed,
             time_per_parameter: 1.0,
             distance_per_parameter: ray_speed.abs(),
+            camera_frame_prepared: false,
         }
     }
 
@@ -300,13 +310,14 @@ impl Ray {
     }
 
     pub fn to_object_frame(self, velocity: Vec3, mode: PhysicsMode, light_speed: f64) -> Self {
-        let ray = if mode.is_instantaneous() {
+        let ray = if mode.is_instantaneous() && !self.camera_frame_prepared {
             Self {
                 origin: self.origin,
                 direction: self.direction,
                 displacement: self.direction,
                 time_per_parameter: 0.0,
                 distance_per_parameter: self.distance_per_parameter,
+                camera_frame_prepared: false,
             }
         } else {
             self
@@ -318,11 +329,54 @@ impl Ray {
                 displacement: ray.displacement + velocity * ray.time_per_parameter,
                 time_per_parameter: ray.time_per_parameter,
                 distance_per_parameter: ray.distance_per_parameter,
+                camera_frame_prepared: ray.camera_frame_prepared,
             },
             PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
                 let boost = LorentzBoost::new(velocity, light_speed);
                 boost.transform_ray(ray, boost.transform_event(self.origin))
             }
+        }
+    }
+
+    pub fn with_camera_velocity(
+        self,
+        camera_velocity: Vec3,
+        mode: PhysicsMode,
+        light_speed: f64,
+    ) -> Self {
+        let ray = if mode.is_instantaneous() {
+            Self {
+                direction: self.direction,
+                displacement: self.direction,
+                time_per_parameter: 0.0,
+                camera_frame_prepared: true,
+                ..self
+            }
+        } else {
+            Self {
+                camera_frame_prepared: true,
+                ..self
+            }
+        };
+        if camera_velocity.norm() <= 1.0e-10 {
+            return ray;
+        }
+        match mode {
+            PhysicsMode::Galilean => {
+                let displacement = ray.displacement - camera_velocity * ray.time_per_parameter;
+                Self {
+                    direction: displacement.normalized(),
+                    displacement,
+                    ..ray
+                }
+            }
+            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
+                if camera_velocity.norm() >= light_speed {
+                    return ray;
+                }
+                LorentzBoost::new(-camera_velocity, light_speed).transform_ray(ray, ray.origin)
+            }
+            PhysicsMode::Instantaneous => ray,
         }
     }
 
@@ -336,6 +390,7 @@ impl Ray {
             displacement,
             time_per_parameter: self.time_per_parameter,
             distance_per_parameter: self.distance_per_parameter,
+            camera_frame_prepared: self.camera_frame_prepared,
         }
     }
 }
@@ -386,6 +441,15 @@ impl Camera {
     pub fn move_local(&mut self, forward: f64, right: f64, distance: f64) {
         let displacement = self.focal.normalized() * forward + self.u * right;
         self.position = self.position + displacement.normalized() * distance;
+    }
+
+    pub fn movement_direction(&self, forward: f64, right: f64, vertical: f64) -> Vec3 {
+        (self.focal.normalized() * forward + self.u * right + Vec3::new(0.0, 0.0, vertical))
+            .normalized()
+    }
+
+    pub fn translate(&mut self, displacement: Vec3) {
+        self.position = self.position + displacement;
     }
 
     pub fn set_resolution(&mut self, width: usize, height: usize) {
@@ -567,6 +631,49 @@ mod tests {
         assert!(forward.x.abs() < 1.0e-10);
         assert!(forward.y.abs() < 1.0e-10);
         assert!((forward.z - 1.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn camera_velocity_is_composed_only_in_finite_speed_modes() {
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C);
+        let camera_velocity = Vec3::new(1.0, 0.0, 0.0);
+
+        let galilean = ray.with_camera_velocity(camera_velocity, PhysicsMode::Galilean, C);
+        let instantaneous =
+            ray.with_camera_velocity(camera_velocity, PhysicsMode::Instantaneous, C);
+        assert!((galilean.displacement_per_parameter().x - (C - 1.0)).abs() < 1.0e-10);
+        assert!((instantaneous.displacement_per_parameter() - ray.direction).norm() < 1.0e-10);
+        assert_eq!(instantaneous.time_per_parameter, 0.0);
+    }
+
+    #[test]
+    fn lorentz_camera_velocity_changes_instantaneous_ray_time_step() {
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C);
+        let camera_ray = ray.with_camera_velocity(
+            Vec3::new(1.0, 0.5, 0.0),
+            PhysicsMode::RelativisticInstantaneous,
+            C,
+        );
+        let object_ray =
+            camera_ray.to_object_frame(Vec3::default(), PhysicsMode::RelativisticInstantaneous, C);
+
+        assert!(camera_ray.time_per_parameter.abs() > 1.0e-3);
+        assert!(object_ray.time_per_parameter.abs() > 1.0e-3);
+        assert!(PhysicsMode::RelativisticInstantaneous.camera_velocity_applies());
+        assert!(!PhysicsMode::Instantaneous.camera_velocity_applies());
+    }
+
+    #[test]
+    fn lorentz_camera_velocity_keeps_the_ray_null() {
+        let ray = Ray::new(Vec4::default(), Vec3::new(1.0, 0.0, 0.0), C);
+        let transformed =
+            ray.with_camera_velocity(Vec3::new(1.0, 0.5, 0.0), PhysicsMode::Relativistic, C);
+
+        assert!(
+            (transformed.displacement_per_parameter().norm() - C * transformed.time_per_parameter)
+                .abs()
+                < 1.0e-10
+        );
     }
 
     #[test]

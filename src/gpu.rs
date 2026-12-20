@@ -1,4 +1,4 @@
-use crate::math::{Camera, PhysicsMode};
+use crate::math::{Camera, PhysicsMode, Vec3};
 use crate::scene::{SceneObject, MAX_SCENE_OBJECTS};
 use macroquad::prelude::*;
 use macroquad::window::miniquad::{graphics::Backend, ShaderSource, UniformDesc, UniformType};
@@ -17,6 +17,7 @@ const FRAGMENT_GLSL: &str = r#"#version 100
 precision highp float;
 precision highp int;
 uniform vec4 u_camera;
+uniform vec4 u_camera_velocity;
 uniform vec4 u_ray_plane;
 uniform vec4 u_step_x;
 uniform vec4 u_step_y;
@@ -78,6 +79,28 @@ RayData transform_ray(RayData ray, vec3 velocity, vec3 pivot,
 
     ray.origin = rotate_x(rotate_z(ray.origin - pivot, sin_z, cos_z), sin_x, cos_x) + pivot;
     ray.displacement = rotate_x(rotate_z(ray.displacement, sin_z, cos_z), sin_x, cos_x);
+    ray.direction = normalize(ray.displacement);
+    return ray;
+}
+
+RayData transform_camera_velocity(RayData ray, vec3 camera_velocity, float mode, float c) {
+    if (mode > 0.5 && mode < 1.5) {
+        ray.displacement -= camera_velocity * ray.time_step;
+    } else if (mode > 1.5) {
+        vec3 velocity = -camera_velocity;
+        float speed = length(velocity);
+        if (speed > 1.0e-10 && speed < c) {
+            vec3 axis = velocity / speed;
+            float beta = speed / c;
+            float gamma = inversesqrt(1.0 - beta * beta);
+            vec3 old_displacement = ray.displacement;
+            ray.displacement = old_displacement
+                + axis * ((gamma - 1.0) * dot(old_displacement, axis))
+                + velocity * (gamma * ray.time_step);
+            ray.time_step = gamma * (ray.time_step
+                + dot(velocity, old_displacement) / (c * c));
+        }
+    }
     ray.direction = normalize(ray.displacement);
     return ray;
 }
@@ -173,6 +196,7 @@ void main() {
     ray.time_step = (mode < 0.5 || (mode > 1.5 && mode < 2.5)) ? 0.0 : 1.0;
     ray.displacement = direction * ((mode < 0.5 || (mode > 1.5 && mode < 2.5))
         ? 1.0 : ray_speed);
+    ray = transform_camera_velocity(ray, u_camera_velocity.xyz, mode, u_render.w);
     float distance_scale = (mode < 0.5 || (mode > 1.5 && mode < 2.5))
         ? 1.0 : abs(ray_speed);
     vec4 closest = no_hit();
@@ -185,7 +209,9 @@ void main() {
         vec4 e = u_e[i];
         vec4 f = u_f[i];
         float kind = f.y;
-        RayData object_ray = transform_ray(ray, d.xyz, c.xyz, d.w, c.w,
+        RayData object_input_ray = ray;
+        object_input_ray.time += f.z;
+        RayData object_ray = transform_ray(object_input_ray, d.xyz, c.xyz, d.w, c.w,
                                            f.x, e.w, mode, u_render.w);
         vec4 candidate = no_hit();
         if (kind < 1.5) {
@@ -237,6 +263,7 @@ struct Uniforms {
     float4x4 Projection;
     float4 _Time;
     float4 u_camera;
+    float4 u_camera_velocity;
     float4 u_ray_plane;
     float4 u_step_x;
     float4 u_step_y;
@@ -303,6 +330,27 @@ RayData transform_ray(RayData ray, float3 velocity, float3 pivot,
     }
     ray.origin = rotate_x(rotate_z(ray.origin - pivot, sin_z, cos_z), sin_x, cos_x) + pivot;
     ray.displacement = rotate_x(rotate_z(ray.displacement, sin_z, cos_z), sin_x, cos_x);
+    ray.direction = normalize(ray.displacement);
+    return ray;
+}
+RayData transform_camera_velocity(RayData ray, float3 camera_velocity, float mode, float c) {
+    if (mode > 0.5 && mode < 1.5) {
+        ray.displacement -= camera_velocity * ray.time_step;
+    } else if (mode > 1.5) {
+        float3 velocity = -camera_velocity;
+        float speed = length(velocity);
+        if (speed > 1.0e-10 && speed < c) {
+            float3 axis = velocity / speed;
+            float beta = speed / c;
+            float gamma = rsqrt(1.0 - beta * beta);
+            float3 old_displacement = ray.displacement;
+            ray.displacement = old_displacement
+                + axis * ((gamma - 1.0) * dot(old_displacement, axis))
+                + velocity * (gamma * ray.time_step);
+            ray.time_step = gamma * (ray.time_step
+                + dot(velocity, old_displacement) / (c * c));
+        }
+    }
     ray.direction = normalize(ray.displacement);
     return ray;
 }
@@ -387,6 +435,7 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
     ray.time_step = (mode < 0.5 || (mode > 1.5 && mode < 2.5)) ? 0.0 : 1.0;
     ray.displacement = direction * ((mode < 0.5 || (mode > 1.5 && mode < 2.5))
         ? 1.0 : ray_speed);
+    ray = transform_camera_velocity(ray, u.u_camera_velocity.xyz, mode, u.u_render.w);
     float distance_scale = (mode < 0.5 || (mode > 1.5 && mode < 2.5))
         ? 1.0 : abs(ray_speed);
     HitData closest = no_hit();
@@ -398,7 +447,9 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
         float4 d = u.u_d[i];
         float4 e = u.u_e[i];
         float4 f = u.u_f[i];
-        RayData object_ray = transform_ray(ray, d.xyz, c.xyz, d.w, c.w, f.x, e.w, mode, u.u_render.w);
+        RayData object_input_ray = ray;
+        object_input_ray.time += f.z;
+        RayData object_ray = transform_ray(object_input_ray, d.xyz, c.xyz, d.w, c.w, f.x, e.w, mode, u.u_render.w);
         HitData candidate = no_hit();
         if (f.y < 1.5) {
             candidate = hit_sphere(object_ray, a, e.xyz, distance_scale);
@@ -447,6 +498,7 @@ impl GpuRenderer {
     pub fn new(width: usize, height: usize) -> Result<Self, macroquad::Error> {
         let uniforms = vec![
             UniformDesc::new("u_camera", UniformType::Float4),
+            UniformDesc::new("u_camera_velocity", UniformType::Float4),
             UniformDesc::new("u_ray_plane", UniformType::Float4),
             UniformDesc::new("u_step_x", UniformType::Float4),
             UniformDesc::new("u_step_y", UniformType::Float4),
@@ -524,9 +576,19 @@ impl GpuRenderer {
         light_speed: f64,
         ray_speed: f64,
         time: f64,
+        compensate_center_delay: bool,
+        camera_velocity: Vec3,
     ) {
         let (position, ray_plane, step_x, step_y) = camera.gpu_ray_parameters();
-        let (a, b, c, d, e, f, object_count) = pack_scene(objects, mode, light_speed);
+        let (a, b, c, d, e, f, object_count) = pack_scene(
+            objects,
+            mode,
+            light_speed,
+            position,
+            time,
+            ray_speed,
+            compensate_center_delay,
+        );
         self.material.set_uniform(
             "u_camera",
             vec4(
@@ -534,6 +596,15 @@ impl GpuRenderer {
                 position.y as f32,
                 position.z as f32,
                 time as f32,
+            ),
+        );
+        self.material.set_uniform(
+            "u_camera_velocity",
+            vec4(
+                camera_velocity.x as f32,
+                camera_velocity.y as f32,
+                camera_velocity.z as f32,
+                0.0,
             ),
         );
         self.material.set_uniform(
@@ -617,6 +688,10 @@ fn pack_scene(
     objects: &[SceneObject],
     mode: PhysicsMode,
     light_speed: f64,
+    camera_position: Vec3,
+    time: f64,
+    ray_speed: f64,
+    compensate_center_delay: bool,
 ) -> (
     Vec<Vec4>,
     Vec<Vec4>,
@@ -710,7 +785,20 @@ fn pack_scene(
         c[index] = gpu_vec4(pivot.x, pivot.y, pivot.z, (-omega1).cos());
         d[index] = gpu_vec4(velocity.x, velocity.y, velocity.z, (-omega1).sin());
         e[index] = gpu_vec4(color.x, color.y, color.z, (-omega2).cos());
-        f[index] = vec4((-omega2).sin() as f32, kind as f32, 0.0, 0.0);
+        let center_delay = if compensate_center_delay && !mode.is_instantaneous() {
+            object
+                .center_at_time(mode, light_speed, time)
+                .map(|center| (center - camera_position).norm() / ray_speed.abs().max(1.0e-10))
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        f[index] = vec4(
+            (-omega2).sin() as f32,
+            kind as f32,
+            center_delay as f32,
+            0.0,
+        );
     }
     (a, b, c, d, e, f, object_count)
 }
@@ -789,7 +877,15 @@ mod tests {
                 Vec3::new(0.4, 0.5, 0.6),
             )),
         ];
-        let (a, b, c, d, e, f, object_count) = pack_scene(&objects, PhysicsMode::Galilean, C);
+        let (a, b, c, d, e, f, object_count) = pack_scene(
+            &objects,
+            PhysicsMode::Galilean,
+            C,
+            Vec3::default(),
+            0.0,
+            C,
+            false,
+        );
 
         assert_eq!(a[0], vec4(1.0, 2.0, 3.0, 4.0));
         assert_eq!(a[1], vec4(0.0, 0.0, 1.0, -2.0));
@@ -818,10 +914,82 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         ))];
 
-        let galilean_count = pack_scene(&objects, PhysicsMode::Galilean, C).6;
-        let lorentz_count = pack_scene(&objects, PhysicsMode::Relativistic, C).6;
+        let galilean_count = pack_scene(
+            &objects,
+            PhysicsMode::Galilean,
+            C,
+            Vec3::default(),
+            0.0,
+            C,
+            false,
+        )
+        .6;
+        let lorentz_count = pack_scene(
+            &objects,
+            PhysicsMode::Relativistic,
+            C,
+            Vec3::default(),
+            0.0,
+            C,
+            false,
+        )
+        .6;
 
         assert_eq!(galilean_count, 1);
         assert_eq!(lorentz_count, 0);
+    }
+
+    #[test]
+    fn finite_mode_packs_center_delay_only_when_enabled() {
+        let objects = [SceneObject::Sphere(Sphere::new(
+            Vec3::new(5.0, 0.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ))];
+        let enabled = pack_scene(
+            &objects,
+            PhysicsMode::Galilean,
+            C,
+            Vec3::default(),
+            2.0,
+            5.0,
+            true,
+        );
+        let disabled = pack_scene(
+            &objects,
+            PhysicsMode::Galilean,
+            C,
+            Vec3::default(),
+            2.0,
+            5.0,
+            false,
+        );
+        let instantaneous = pack_scene(
+            &objects,
+            PhysicsMode::Instantaneous,
+            C,
+            Vec3::default(),
+            2.0,
+            5.0,
+            true,
+        );
+        let lorentz = pack_scene(
+            &objects,
+            PhysicsMode::Relativistic,
+            C,
+            Vec3::default(),
+            2.0,
+            C,
+            true,
+        );
+
+        assert!((enabled.5[0].z - 1.4).abs() < 1.0e-6);
+        assert_eq!(disabled.5[0].z, 0.0);
+        assert_eq!(instantaneous.5[0].z, 0.0);
+        let gamma = 1.0 / (1.0_f64 - (1.0_f64 / C).powi(2)).sqrt();
+        assert!((lorentz.5[0].z as f64 - (5.0 / gamma + 2.0) / C).abs() < 1.0e-6);
     }
 }
