@@ -1,9 +1,11 @@
 use crate::math::{Camera, PhysicsMode, Vec3};
-use crate::scene::{SceneObject, MAX_SCENE_OBJECTS};
+use crate::scene::{MeshTriangle, SceneObject, MAX_SCENE_OBJECTS};
 use macroquad::prelude::*;
 use macroquad::window::miniquad::{graphics::Backend, ShaderSource, UniformDesc, UniformType};
 
 const _: [(); MAX_SCENE_OBJECTS] = [(); 32];
+const MESH_DATA_WIDTH: usize = 1024;
+const MAX_MESH_DATA_BYTES: usize = 64 * 1024 * 1024;
 
 const VERTEX_GLSL: &str = r#"#version 100
 attribute vec3 position;
@@ -30,6 +32,8 @@ uniform vec4 u_c[32];
 uniform vec4 u_d[32];
 uniform vec4 u_e[32];
 uniform vec4 u_f[32];
+uniform sampler2D u_mesh_data;
+uniform vec4 u_mesh_info;
 const float PI = 3.14159265358979323846;
 
 struct RayData {
@@ -178,6 +182,45 @@ vec4 hit_rectangle(RayData ray, vec4 position_width, vec4 normal_height,
     return vec4(object_color * pattern * lighting, parameter * distance_scale);
 }
 
+vec4 hit_triangle(RayData ray, vec3 a, vec3 b, vec3 c, vec3 object_color, float distance_scale) {
+    vec3 edge1 = b - a;
+    vec3 edge2 = c - a;
+    vec3 p = cross(ray.displacement, edge2);
+    float determinant = dot(edge1, p);
+    if (abs(determinant) <= 1.1920929e-7) return no_hit();
+    float inverse = 1.0 / determinant;
+    vec3 from_a = ray.origin - a;
+    float u = dot(from_a, p) * inverse;
+    if (u < 0.0 || u > 1.0) return no_hit();
+    vec3 q = cross(from_a, edge1);
+    float v = dot(ray.displacement, q) * inverse;
+    if (v < 0.0 || u + v > 1.0) return no_hit();
+    float parameter = dot(edge2, q) * inverse;
+    if (parameter <= 0.0) return no_hit();
+    vec3 normal = normalize(cross(edge1, edge2));
+    float projection = dot(normal, ray.direction);
+    float lighting = sqrt((projection * projection + 0.1) / 1.1);
+    return vec4(object_color * lighting, parameter * distance_scale);
+}
+
+vec2 mesh_data_uv(float texel_index) {
+    float width = u_mesh_info.x;
+    return vec2(
+        (mod(texel_index, width) + 0.5) / width,
+        (floor(texel_index / width) + 0.5) / u_mesh_info.y
+    );
+}
+
+vec3 mesh_vertex(float vertex_index) {
+    float texel = vertex_index * 2.0;
+    vec4 xy = texture2D(u_mesh_data, mesh_data_uv(texel));
+    vec4 z = texture2D(u_mesh_data, mesh_data_uv(texel + 1.0));
+    float x = ((xy.r * 255.0 * 256.0 + xy.g * 255.0) / 65535.0) * 2.0 - 1.0;
+    float y = ((xy.b * 255.0 * 256.0 + xy.a * 255.0) / 65535.0) * 2.0 - 1.0;
+    float z_value = ((z.r * 255.0 * 256.0 + z.g * 255.0) / 65535.0) * 2.0 - 1.0;
+    return vec3(x, y, z_value);
+}
+
 vec4 nearer(vec4 current, vec4 candidate) {
     return candidate.w >= 0.0 && (current.w < 0.0 || candidate.w < current.w)
         ? candidate : current;
@@ -256,7 +299,7 @@ void main() {
             candidate = hit_plane(object_ray, a, e.xyz, distance_scale);
         } else if (kind < 3.5) {
             candidate = hit_rectangle(object_ray, a, b, e.xyz, distance_scale);
-        } else {
+        } else if (kind < 4.5) {
             float sx = b.x;
             float sy = b.y;
             float sz = b.z;
@@ -278,6 +321,24 @@ void main() {
             candidate = nearer(candidate, hit_rectangle(object_ray,
                 vec4(a.xyz + vec3(0.0, 0.0, sz * 0.5), sx),
                 vec4(0.0, 0.0, 1.0, sy), e.xyz, distance_scale));
+        } else {
+            float scale = max(a.w, 1.0e-6);
+            RayData mesh_ray = object_ray;
+            mesh_ray.origin = (object_ray.origin - a.xyz) / scale;
+            mesh_ray.displacement = object_ray.displacement / scale;
+            mesh_ray.direction = normalize(mesh_ray.displacement);
+            int triangle_start = int(b.x);
+            for (int triangle = 0; float(triangle) < b.y; triangle++) {
+                int triangle_index = triangle_start + triangle;
+                candidate = nearer(candidate, hit_triangle(
+                    mesh_ray,
+                    mesh_vertex(float(triangle_index) * 3.0),
+                    mesh_vertex(float(triangle_index) * 3.0 + 1.0),
+                    mesh_vertex(float(triangle_index) * 3.0 + 2.0),
+                    e.xyz,
+                    distance_scale
+                ));
+            }
         }
         closest = nearer(closest, candidate);
     }
@@ -316,6 +377,7 @@ struct Uniforms {
     float4 u_d[32];
     float4 u_e[32];
     float4 u_f[32];
+    float4 u_mesh_info;
 };
 vertex RasterizerData vertexShader(Vertex v [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
     RasterizerData out;
@@ -458,6 +520,43 @@ HitData hit_rectangle(RayData ray, float4 position_width, float4 normal_height,
     float lighting = sqrt((denominator * denominator + 0.1) / 1.1);
     return HitData { object_color * pattern * lighting, parameter * distance_scale };
 }
+HitData hit_triangle(RayData ray, float3 a, float3 b, float3 c,
+                     float3 object_color, float distance_scale) {
+    float3 edge1 = b - a;
+    float3 edge2 = c - a;
+    float3 p = cross(ray.displacement, edge2);
+    float determinant = dot(edge1, p);
+    if (abs(determinant) <= 1.1920929e-7) return no_hit();
+    float inverse = 1.0 / determinant;
+    float3 from_a = ray.origin - a;
+    float u = dot(from_a, p) * inverse;
+    if (u < 0.0 || u > 1.0) return no_hit();
+    float3 q = cross(from_a, edge1);
+    float v = dot(ray.displacement, q) * inverse;
+    if (v < 0.0 || u + v > 1.0) return no_hit();
+    float parameter = dot(edge2, q) * inverse;
+    if (parameter <= 0.0) return no_hit();
+    float3 normal = normalize(cross(edge1, edge2));
+    float projection = dot(normal, ray.direction);
+    float lighting = sqrt((projection * projection + 0.1) / 1.1);
+    return HitData { object_color * lighting, parameter * distance_scale };
+}
+float2 mesh_data_uv(float texel_index, float2 dimensions) {
+    return float2(
+        (fmod(texel_index, dimensions.x) + 0.5) / dimensions.x,
+        (floor(texel_index / dimensions.x) + 0.5) / dimensions.y
+    );
+}
+float3 mesh_vertex(float vertex_index, texture2d<float> mesh_data,
+                   sampler mesh_sampler, float2 dimensions) {
+    float texel_index = vertex_index * 2.0;
+    float4 xy = mesh_data.sample(mesh_sampler, mesh_data_uv(texel_index, dimensions));
+    float4 z = mesh_data.sample(mesh_sampler, mesh_data_uv(texel_index + 1.0, dimensions));
+    float x_value = ((xy.r * 255.0 * 256.0 + xy.g * 255.0) / 65535.0) * 2.0 - 1.0;
+    float y_value = ((xy.b * 255.0 * 256.0 + xy.a * 255.0) / 65535.0) * 2.0 - 1.0;
+    float z_value = ((z.r * 255.0 * 256.0 + z.g * 255.0) / 65535.0) * 2.0 - 1.0;
+    return float3(x_value, y_value, z_value);
+}
 HitData nearer(HitData current, HitData candidate) {
     return candidate.distance >= 0.0
         && (current.distance < 0.0 || candidate.distance < current.distance)
@@ -499,7 +598,9 @@ float3 procedural_sky(float3 direction) {
     return color * intensity * mix(0.45, 1.0, star_hash(cell + float2(101.0, 7.0)));
 }
 
-fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
+fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms& u [[buffer(0)]],
+                               texture2d<float> u_mesh_data [[texture(0)]],
+                               sampler u_mesh_sampler [[sampler(0)]]) {
     float x = floor(in.position.x);
     float y = u.u_render.y - 1.0 - floor(in.position.y);
     float3 direction = normalize(u.u_ray_plane.xyz + u.u_step_x.xyz * x + u.u_step_y.xyz * y);
@@ -534,7 +635,7 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
             candidate = hit_plane(object_ray, a, e.xyz, distance_scale);
         } else if (f.y < 3.5) {
             candidate = hit_rectangle(object_ray, a, b, e.xyz, distance_scale);
-        } else {
+        } else if (f.y < 4.5) {
             float sx = b.x;
             float sy = b.y;
             float sz = b.z;
@@ -556,6 +657,25 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
             candidate = nearer(candidate, hit_rectangle(object_ray,
                 float4(a.xyz + float3(0.0, 0.0, sz * 0.5), sx),
                 float4(0.0, 0.0, 1.0, sy), e.xyz, distance_scale));
+        } else {
+            float scale = max(a.w, 1.0e-6);
+            RayData mesh_ray = object_ray;
+            mesh_ray.origin = (object_ray.origin - a.xyz) / scale;
+            mesh_ray.displacement = object_ray.displacement / scale;
+            mesh_ray.direction = normalize(mesh_ray.displacement);
+            int triangle_start = int(b.x);
+            int triangle_end = triangle_start + int(b.y);
+            float2 mesh_dimensions = u.u_mesh_info.xy;
+            for (int triangle_index = triangle_start; triangle_index < triangle_end; triangle_index++) {
+                candidate = nearer(candidate, hit_triangle(
+                    mesh_ray,
+                    mesh_vertex(float(triangle_index * 3), u_mesh_data, u_mesh_sampler, mesh_dimensions),
+                    mesh_vertex(float(triangle_index * 3 + 1), u_mesh_data, u_mesh_sampler, mesh_dimensions),
+                    mesh_vertex(float(triangle_index * 3 + 2), u_mesh_data, u_mesh_sampler, mesh_dimensions),
+                    e.xyz,
+                    distance_scale
+                ));
+            }
         }
         closest = nearer(closest, candidate);
     }
@@ -569,6 +689,10 @@ fragment float4 fragmentShader(RasterizerData in [[stage_in]], constant Uniforms
 
 pub struct GpuRenderer {
     material: Material,
+    mesh_data: Texture2D,
+    mesh_data_width: u16,
+    mesh_data_height: u16,
+    mesh_data_bytes: Vec<u8>,
     target: RenderTarget,
     width: usize,
     height: usize,
@@ -596,6 +720,7 @@ impl GpuRenderer {
             UniformDesc::new("u_camera", UniformType::Float4),
             UniformDesc::new("u_camera_velocity", UniformType::Float4),
             UniformDesc::new("u_sky_color", UniformType::Float4),
+            UniformDesc::new("u_mesh_info", UniformType::Float4),
             UniformDesc::new("u_ray_plane", UniformType::Float4),
             UniformDesc::new("u_step_x", UniformType::Float4),
             UniformDesc::new("u_step_y", UniformType::Float4),
@@ -637,17 +762,26 @@ impl GpuRenderer {
                 program: SHADER_METAL,
             },
         };
+        let mesh_data_bytes = vec![0_u8; 4];
+        let mesh_data = Texture2D::from_rgba8(1, 1, &mesh_data_bytes);
+        mesh_data.set_filter(FilterMode::Nearest);
         let material = load_material(
             shader,
             MaterialParams {
                 uniforms,
+                textures: vec!["u_mesh_data".to_owned()],
                 ..Default::default()
             },
         )?;
+        material.set_texture("u_mesh_data", mesh_data.clone());
         let target = render_target(width as u32, height as u32);
         target.texture.set_filter(FilterMode::Nearest);
         Ok(Self {
             material,
+            mesh_data,
+            mesh_data_width: 1,
+            mesh_data_height: 1,
+            mesh_data_bytes,
             target,
             width,
             height,
@@ -679,7 +813,7 @@ impl GpuRenderer {
         skybox_color: Vec3,
     ) {
         let (position, ray_plane, step_x, step_y) = camera.gpu_ray_parameters();
-        let (a, b, c, d, e, f, object_count) = pack_scene(
+        let (a, b, c, d, e, f, object_count, mesh_triangles) = pack_scene(
             objects,
             mode,
             light_speed,
@@ -688,6 +822,29 @@ impl GpuRenderer {
             ray_speed,
             compensate_center_delay,
         );
+        let (mesh_width, mesh_height) = mesh_data_dimensions(mesh_triangles.len())
+            .expect("OBJ scene exceeds the GPU mesh texture capacity");
+        let mesh_data_bytes = encode_mesh_data(&mesh_triangles, mesh_width, mesh_height);
+        if mesh_width != self.mesh_data_width
+            || mesh_height != self.mesh_data_height
+            || mesh_data_bytes != self.mesh_data_bytes
+        {
+            if mesh_width == self.mesh_data_width && mesh_height == self.mesh_data_height {
+                self.mesh_data.update_from_bytes(
+                    mesh_width as u32,
+                    mesh_height as u32,
+                    &mesh_data_bytes,
+                );
+            } else {
+                self.mesh_data = Texture2D::from_rgba8(mesh_width, mesh_height, &mesh_data_bytes);
+                self.mesh_data.set_filter(FilterMode::Nearest);
+                self.material
+                    .set_texture("u_mesh_data", self.mesh_data.clone());
+                self.mesh_data_width = mesh_width;
+                self.mesh_data_height = mesh_height;
+            }
+            self.mesh_data_bytes = mesh_data_bytes;
+        }
         self.material.set_uniform(
             "u_camera",
             vec4(
@@ -748,6 +905,15 @@ impl GpuRenderer {
                 skybox_color.y as f32,
                 skybox_color.z as f32,
                 1.0,
+            ),
+        );
+        self.material.set_uniform(
+            "u_mesh_info",
+            vec4(
+                mesh_width as f32,
+                mesh_height as f32,
+                mesh_triangles.len() as f32,
+                0.0,
             ),
         );
         self.material.set_uniform_array("u_a", &a);
@@ -813,6 +979,7 @@ fn pack_scene(
     Vec<Vec4>,
     Vec<Vec4>,
     usize,
+    Vec<MeshTriangle>,
 ) {
     assert!(
         objects.len() <= MAX_SCENE_OBJECTS,
@@ -824,6 +991,7 @@ fn pack_scene(
     let mut d = a.clone();
     let mut e = a.clone();
     let mut f = a.clone();
+    let mut mesh_triangles = Vec::new();
     let mut object_count = 0;
     for object in objects
         .iter()
@@ -892,6 +1060,25 @@ fn pack_scene(
                 cube.phi,
                 4.0,
             ),
+            SceneObject::Mesh(mesh) => {
+                let start = mesh_triangles.len();
+                mesh_triangles.extend(mesh.triangles.iter().copied());
+                (
+                    gpu_vec4(
+                        mesh.position.x,
+                        mesh.position.y,
+                        mesh.position.z,
+                        mesh.scale,
+                    ),
+                    vec4(start as f32, mesh.triangles.len() as f32, 0.0, 0.0),
+                    mesh.position,
+                    mesh.speed,
+                    mesh.color,
+                    mesh.omega1,
+                    mesh.omega2,
+                    5.0,
+                )
+            }
         };
         a[index] = shape;
         b[index] = second;
@@ -913,14 +1100,61 @@ fn pack_scene(
             0.0,
         );
     }
-    (a, b, c, d, e, f, object_count)
+    (a, b, c, d, e, f, object_count, mesh_triangles)
+}
+
+pub fn mesh_data_dimensions(triangle_count: usize) -> Result<(u16, u16), String> {
+    if triangle_count == 0 {
+        return Ok((1, 1));
+    }
+    let texel_count = triangle_count
+        .checked_mul(6)
+        .ok_or_else(|| "OBJ mesh data size overflow".to_owned())?;
+    let height = texel_count.div_ceil(MESH_DATA_WIDTH);
+    let byte_count = MESH_DATA_WIDTH
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| "OBJ mesh data size overflow".to_owned())?;
+    if height > u16::MAX as usize || byte_count > MAX_MESH_DATA_BYTES {
+        return Err(format!(
+            "OBJ mesh data exceeds GPU storage capacity ({} MiB)",
+            MAX_MESH_DATA_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok((MESH_DATA_WIDTH as u16, height as u16))
+}
+
+fn encode_mesh_data(triangles: &[MeshTriangle], width: u16, height: u16) -> Vec<u8> {
+    let mut bytes = vec![0_u8; width as usize * height as usize * 4];
+    for (triangle_index, triangle) in triangles.iter().enumerate() {
+        for (vertex_index, vertex) in [triangle.a, triangle.b, triangle.c].into_iter().enumerate() {
+            let quantize =
+                |component: f64| ((component.clamp(-1.0, 1.0) + 1.0) * 32767.5).round() as u16;
+            let x = quantize(vertex.x);
+            let y = quantize(vertex.y);
+            let z = quantize(vertex.z);
+            let first_texel = triangle_index * 6 + vertex_index * 2;
+            let first_offset = first_texel * 4;
+            let second_offset = first_offset + 4;
+            bytes[first_offset] = (x >> 8) as u8;
+            bytes[first_offset + 1] = x as u8;
+            bytes[first_offset + 2] = (y >> 8) as u8;
+            bytes[first_offset + 3] = y as u8;
+            bytes[second_offset] = (z >> 8) as u8;
+            bytes[second_offset + 1] = z as u8;
+            bytes[second_offset + 3] = 255;
+        }
+    }
+    bytes
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mode_code, pack_scene, SkyboxMode};
+    use super::{mesh_data_dimensions, mode_code, pack_scene, SkyboxMode};
     use crate::math::{Camera, PhysicsMode, Vec3, C};
-    use crate::scene::{Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
+    use crate::scene::{
+        Cube, MeshObject, MeshTriangle, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS,
+    };
     use macroquad::prelude::{vec3, vec4};
 
     #[test]
@@ -935,6 +1169,15 @@ mod tests {
     fn skybox_modes_have_distinct_shader_codes() {
         assert_eq!(SkyboxMode::Stars.code(), 1.0);
         assert_eq!(SkyboxMode::Solid.code(), 2.0);
+    }
+
+    #[test]
+    fn mesh_texture_storage_accepts_more_than_256_triangles() {
+        let (width, height) = mesh_data_dimensions(257).unwrap();
+        assert_eq!(width, 1024);
+        assert!(height > 1);
+        assert!(mesh_data_dimensions(10_000).is_ok());
+        assert!(mesh_data_dimensions(usize::MAX).is_err());
     }
 
     #[test]
@@ -1010,7 +1253,7 @@ mod tests {
                 Vec3::new(0.4, 0.5, 0.6),
             )),
         ];
-        let (a, b, c, d, e, f, object_count) = pack_scene(
+        let (a, b, c, d, e, f, object_count, _) = pack_scene(
             &objects,
             PhysicsMode::Galilean,
             C,
@@ -1034,6 +1277,37 @@ mod tests {
         );
         assert_eq!(a.len(), MAX_SCENE_OBJECTS);
         assert_eq!(object_count, objects.len());
+    }
+
+    #[test]
+    fn obj_mesh_triangle_is_stored_in_gpu_arrays() {
+        let mesh = MeshObject::from_triangles(
+            "single-triangle".to_owned(),
+            Vec3::new(4.0, 0.0, 1.0),
+            vec![MeshTriangle {
+                a: Vec3::new(-1.0, -1.0, 0.0),
+                b: Vec3::new(1.0, -1.0, 0.0),
+                c: Vec3::new(0.0, 1.0, 0.0),
+            }],
+            Vec3::new(0.7, 0.8, 0.9),
+        )
+        .unwrap();
+        let packed = pack_scene(
+            &[SceneObject::Mesh(mesh)],
+            PhysicsMode::Galilean,
+            C,
+            Vec3::default(),
+            0.0,
+            C,
+            false,
+        );
+
+        assert_eq!(packed.0[0].w, 1.0);
+        assert_eq!(packed.1[0].x, 0.0);
+        assert_eq!(packed.1[0].y, 1.0);
+        assert!((packed.7[0].a - Vec3::new(-1.0, -1.0, 0.0)).norm() < 1.0e-10);
+        assert!((packed.7[0].b - Vec3::new(1.0, -1.0, 0.0)).norm() < 1.0e-10);
+        assert!((packed.7[0].c - Vec3::new(0.0, 1.0, 0.0)).norm() < 1.0e-10);
     }
 
     #[test]

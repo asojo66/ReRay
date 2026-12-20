@@ -5,6 +5,132 @@ use crate::math::{PhysicsMode, Ray, Rotation, Vec3, PI};
 
 pub const MAX_SCENE_OBJECTS: usize = 32;
 
+#[derive(Clone, Copy, Debug)]
+pub struct MeshTriangle {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub c: Vec3,
+}
+
+pub struct MeshObject {
+    pub name: String,
+    pub position: Vec3,
+    pub speed: Vec3,
+    pub omega1: f64,
+    pub omega2: f64,
+    pub scale: f64,
+    pub color: Vec3,
+    pub triangles: Vec<MeshTriangle>,
+    local_z: Rotation,
+    local_x: Rotation,
+}
+
+impl MeshObject {
+    pub fn from_triangles(
+        name: String,
+        position: Vec3,
+        triangles: Vec<MeshTriangle>,
+        color: Vec3,
+    ) -> Result<Self, String> {
+        if triangles.is_empty() {
+            return Err("The OBJ file contains no triangles".to_owned());
+        }
+        let mut minimum = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut maximum = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for vertex in triangles
+            .iter()
+            .flat_map(|triangle| [triangle.a, triangle.b, triangle.c])
+        {
+            if !vertex.x.is_finite() || !vertex.y.is_finite() || !vertex.z.is_finite() {
+                return Err("OBJ contains a non-finite vertex".to_owned());
+            }
+            minimum.x = minimum.x.min(vertex.x);
+            minimum.y = minimum.y.min(vertex.y);
+            minimum.z = minimum.z.min(vertex.z);
+            maximum.x = maximum.x.max(vertex.x);
+            maximum.y = maximum.y.max(vertex.y);
+            maximum.z = maximum.z.max(vertex.z);
+        }
+        let center = (minimum + maximum) * 0.5;
+        let extent = (maximum - minimum)
+            .x
+            .max((maximum - minimum).y)
+            .max((maximum - minimum).z);
+        if !extent.is_finite() || extent <= f64::EPSILON {
+            return Err("OBJ geometry has zero or invalid size".to_owned());
+        }
+        let normalize = |vertex: Vec3| (vertex - center) * (2.0 / extent);
+        let triangles = triangles
+            .into_iter()
+            .map(|triangle| MeshTriangle {
+                a: normalize(triangle.a),
+                b: normalize(triangle.b),
+                c: normalize(triangle.c),
+            })
+            .collect();
+        Ok(Self {
+            name,
+            position,
+            speed: Vec3::default(),
+            omega1: 0.0,
+            omega2: 0.0,
+            scale: 1.0,
+            color,
+            triangles,
+            local_z: Rotation::from_axis_angle(Vec3::default()),
+            local_x: Rotation::from_axis_angle(Vec3::default()),
+        })
+    }
+
+    fn refresh(&mut self) {
+        self.scale = self.scale.abs().max(0.01);
+        self.local_z = Rotation::from_axis_angle(Vec3::new(0.0, 0.0, -self.omega1));
+        self.local_x = Rotation::from_axis_angle(Vec3::new(-self.omega2, 0.0, 0.0));
+    }
+}
+
+impl Hittable for MeshObject {
+    fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
+        let transformed = ray
+            .to_object_frame(self.speed, mode, light_speed)
+            .rotate(self.position, self.local_z)
+            .rotate(self.position, self.local_x);
+        let origin = (transformed.origin.spatial() - self.position) / self.scale;
+        let displacement = transformed.displacement_per_parameter() / self.scale;
+        self.triangles
+            .iter()
+            .filter_map(|triangle| {
+                let edge1 = triangle.b - triangle.a;
+                let edge2 = triangle.c - triangle.a;
+                let p = displacement.cross(edge2);
+                let determinant = edge1.dot(p);
+                if determinant.abs() <= 1.0e-10 {
+                    return None;
+                }
+                let inverse = 1.0 / determinant;
+                let from_a = origin - triangle.a;
+                let u = from_a.dot(p) * inverse;
+                if !(0.0..=1.0).contains(&u) {
+                    return None;
+                }
+                let q = from_a.cross(edge1);
+                let v = displacement.dot(q) * inverse;
+                if v < 0.0 || u + v > 1.0 {
+                    return None;
+                }
+                let parameter = edge2.dot(q) * inverse;
+                if parameter <= 0.0 {
+                    return None;
+                }
+                let normal = edge1.cross(edge2).normalized();
+                let projection = normal.dot(transformed.direction);
+                let lighting = ((projection * projection + 0.1) / 1.1).sqrt();
+                Some(Hit::new(self.color * lighting, parameter, ray, mode))
+            })
+            .min_by(|left, right| left.distance.total_cmp(&right.distance))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Hit {
     color: Vec3,
@@ -429,6 +555,7 @@ pub enum SceneObject {
     Plane(Plane),
     Rectangle(Rectangle),
     Cube(Cube),
+    Mesh(MeshObject),
 }
 
 impl SceneObject {
@@ -438,6 +565,7 @@ impl SceneObject {
             Self::Plane(_) => "Plane",
             Self::Rectangle(_) => "Rectangle",
             Self::Cube(_) => "Cube",
+            Self::Mesh(_) => "OBJ Mesh",
         }
     }
 
@@ -447,6 +575,14 @@ impl SceneObject {
             Self::Plane(plane) => plane.speed,
             Self::Rectangle(rectangle) => rectangle.speed,
             Self::Cube(cube) => cube.speed,
+            Self::Mesh(mesh) => mesh.speed,
+        }
+    }
+
+    pub fn mesh_triangle_count(&self) -> usize {
+        match self {
+            Self::Mesh(mesh) => mesh.triangles.len(),
+            _ => 0,
         }
     }
 
@@ -473,6 +609,13 @@ impl SceneObject {
                 cube.speed,
                 cube.theta,
                 cube.phi,
+            ),
+            Self::Mesh(mesh) => (
+                mesh.position,
+                mesh.position,
+                mesh.speed,
+                mesh.omega1,
+                mesh.omega2,
             ),
         };
 
@@ -515,6 +658,7 @@ impl SceneObject {
             Self::Plane(plane) => plane.refresh(),
             Self::Rectangle(rectangle) => rectangle.refresh(),
             Self::Cube(cube) => cube.refresh(),
+            Self::Mesh(mesh) => mesh.refresh(),
         }
     }
 }
@@ -526,6 +670,7 @@ impl Hittable for SceneObject {
             Self::Plane(plane) => plane.hit(ray, mode, light_speed),
             Self::Rectangle(rectangle) => rectangle.hit(ray, mode, light_speed),
             Self::Cube(cube) => cube.hit(ray, mode, light_speed),
+            Self::Mesh(mesh) => mesh.hit(ray, mode, light_speed),
         }
     }
 }
@@ -605,7 +750,10 @@ pub fn render_pixel(
 
 #[cfg(test)]
 mod tests {
-    use super::{default_scene, render_pixel, Hittable, Rectangle, SceneObject, Sphere};
+    use super::{
+        default_scene, render_pixel, Hittable, MeshObject, MeshTriangle, Rectangle, SceneObject,
+        Sphere,
+    };
     use crate::math::{Camera, PhysicsMode, Ray, Vec3, Vec4, C};
 
     #[test]
@@ -620,6 +768,47 @@ mod tests {
         );
         let ray = Ray::new(Vec4::new(0.0, 0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), C);
         assert!(sphere.hit(ray, PhysicsMode::Relativistic, C).is_some());
+    }
+
+    #[test]
+    fn mesh_triangle_intersects_forward_ray() {
+        let mesh = MeshObject::from_triangles(
+            "triangle".to_owned(),
+            Vec3::default(),
+            vec![MeshTriangle {
+                a: Vec3::new(-1.0, -1.0, 0.0),
+                b: Vec3::new(1.0, -1.0, 0.0),
+                c: Vec3::new(0.0, 1.0, 0.0),
+            }],
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let ray = Ray::new(Vec4::new(0.0, 0.0, 3.0, 0.0), Vec3::new(0.0, 0.0, -1.0), C);
+
+        assert!(mesh.hit(ray, PhysicsMode::Instantaneous, C).is_some());
+    }
+
+    #[test]
+    fn mesh_object_accepts_more_than_256_triangles() {
+        let triangles = (0..300)
+            .map(|index| {
+                let x = index as f64;
+                MeshTriangle {
+                    a: Vec3::new(x, 0.0, 0.0),
+                    b: Vec3::new(x + 0.5, 0.0, 0.0),
+                    c: Vec3::new(x, 0.5, 0.0),
+                }
+            })
+            .collect();
+        let mesh = MeshObject::from_triangles(
+            "large-mesh".to_owned(),
+            Vec3::default(),
+            triangles,
+            Vec3::new(0.7, 0.8, 0.9),
+        )
+        .unwrap();
+
+        assert_eq!(mesh.triangles.len(), 300);
     }
 
     #[test]

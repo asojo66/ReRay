@@ -2,13 +2,17 @@ mod gpu;
 mod math;
 mod scene;
 
-use gpu::{GpuRenderer, SkyboxMode};
+use gpu::{mesh_data_dimensions, GpuRenderer, SkyboxMode};
 use macroquad::prelude::*;
 use macroquad::ui::{hash, root_ui, Ui};
 use math::{Camera, PhysicsMode, Vec3, C};
-use scene::{default_scene, Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
+use scene::{
+    default_scene, Cube, MeshObject, MeshTriangle, Plane, Rectangle, SceneObject, Sphere,
+    MAX_SCENE_OBJECTS,
+};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 
 const WIDTH: usize = 560;
 const HEIGHT: usize = 240;
@@ -83,6 +87,8 @@ async fn main() {
     let mut camera_velocity_enabled = false;
     let mut skybox_mode = SkyboxMode::Stars;
     let mut skybox_color = Vec3::new(0.01, 0.015, 0.04);
+    let mut obj_path = String::new();
+    let mut obj_status = String::new();
     let mut last_camera_velocity = Vec3::default();
     let mut camera_motion_velocity = Vec3::default();
     let mut suppress_mouse_delta = true;
@@ -347,6 +353,7 @@ async fn main() {
 
         let mut object_to_add = None;
         let mut object_to_remove = None;
+        let mut obj_load_requested = false;
         if menu_open {
             root_ui().window(
                 hash!("scene_editor"),
@@ -601,6 +608,19 @@ async fn main() {
                             }
                         }
                         EditorTab::Objects => {
+                            ui.tree_node(hash!("obj_import"), "Import Wavefront .obj", |ui| {
+                                ui.input_text(hash!("obj_path"), "File path", &mut obj_path);
+                                if ui.button(None, "Load OBJ") {
+                                    obj_load_requested = true;
+                                }
+                                ui.label(
+                                    None,
+                                        "Triangulated geometry; storage grows with the mesh (GPU memory permitting).",
+                                );
+                                if !obj_status.is_empty() {
+                                    ui.label(None, &obj_status);
+                                }
+                            });
                             ui.label(None, "Add object");
                             if objects.len() >= MAX_SCENE_OBJECTS {
                                 ui.label(None, "GPU scene limit reached (32 objects).");
@@ -704,6 +724,30 @@ async fn main() {
             );
             draw_resize_handle(resize_handle, resizing_menu);
         }
+        if obj_load_requested {
+            if objects.len() >= MAX_SCENE_OBJECTS {
+                obj_status = format!("GPU scene limit reached ({MAX_SCENE_OBJECTS} objects).");
+            } else {
+                match load_obj_mesh(&obj_path, Vec3::new(6.0 + objects.len() as f64, 0.0, 1.0)) {
+                    Ok(mesh) => {
+                        let existing_triangle_count: usize =
+                            objects.iter().map(SceneObject::mesh_triangle_count).sum();
+                        match mesh_data_dimensions(existing_triangle_count + mesh.triangles.len()) {
+                            Ok(_) => {
+                                obj_status = format!(
+                                    "Loaded {} ({} triangles). OBJ materials are not imported.",
+                                    mesh.name,
+                                    mesh.triangles.len()
+                                );
+                                object_to_add = Some(SceneObject::Mesh(mesh));
+                            }
+                            Err(error) => obj_status = error,
+                        }
+                    }
+                    Err(error) => obj_status = format!("OBJ import failed: {error}"),
+                }
+            }
+        }
         if let Some(object) = object_to_add {
             objects.push(object);
             object_ids.push(next_object_id);
@@ -712,6 +756,40 @@ async fn main() {
         }
         next_frame().await;
     }
+}
+
+fn load_obj_mesh(path: &str, position: Vec3) -> Result<MeshObject, String> {
+    let options = tobj::LoadOptions {
+        triangulate: true,
+        single_index: true,
+        ..Default::default()
+    };
+    let (models, _materials) = tobj::load_obj(path, &options).map_err(|error| error.to_string())?;
+    let mut triangles = Vec::new();
+    for model in models {
+        let mesh = model.mesh;
+        for indices in mesh.indices.chunks_exact(3) {
+            let vertex = |index: u32| {
+                let offset = index as usize * 3;
+                Vec3::new(
+                    mesh.positions[offset] as f64,
+                    mesh.positions[offset + 1] as f64,
+                    mesh.positions[offset + 2] as f64,
+                )
+            };
+            triangles.push(MeshTriangle {
+                a: vertex(indices[0]),
+                b: vertex(indices[1]),
+                c: vertex(indices[2]),
+            });
+        }
+    }
+    let name = Path::new(path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("OBJ mesh")
+        .to_owned();
+    MeshObject::from_triangles(name, position, triangles, Vec3::new(0.78, 0.82, 0.9))
 }
 
 fn render_dimensions(window_width: f32, window_height: f32, scale_percent: f32) -> (usize, usize) {
@@ -1321,6 +1399,63 @@ fn edit_object(
                 numeric_inputs,
             );
         }
+        SceneObject::Mesh(mesh) => {
+            ui.label(None, &format!("Source: {}", mesh.name));
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "position"),
+                "Position",
+                &mut mesh.position,
+                -30.0,
+                30.0,
+                numeric_inputs,
+            );
+            changed |= edit_scalar(
+                ui,
+                hash!(id, "scale"),
+                "Scale",
+                &mut mesh.scale,
+                0.05,
+                20.0,
+                numeric_inputs,
+            );
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "velocity"),
+                "Velocity",
+                &mut mesh.speed,
+                -light_speed,
+                light_speed,
+                numeric_inputs,
+            );
+            changed |= edit_scalar(
+                ui,
+                hash!(id, "rotation_x"),
+                "Rotation X",
+                &mut mesh.omega1,
+                -3.14,
+                3.14,
+                numeric_inputs,
+            );
+            changed |= edit_scalar(
+                ui,
+                hash!(id, "rotation_y"),
+                "Rotation Y",
+                &mut mesh.omega2,
+                -3.14,
+                3.14,
+                numeric_inputs,
+            );
+            changed |= edit_vec3(
+                ui,
+                hash!(id, "color"),
+                "Color",
+                &mut mesh.color,
+                0.0,
+                1.0,
+                numeric_inputs,
+            );
+        }
     }
     changed
 }
@@ -1386,8 +1521,9 @@ fn scaled_time_delta(frame_delta: f64, double_speed: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        adjust_camera_max_speed, camera_speed_limit, parse_time_bounds, render_dimensions,
-        scaled_time_delta, update_camera_velocity, validate_numeric_value, MAX_RENDER_PIXELS,
+        adjust_camera_max_speed, camera_speed_limit, load_obj_mesh, parse_time_bounds,
+        render_dimensions, scaled_time_delta, update_camera_velocity, validate_numeric_value,
+        MAX_RENDER_PIXELS,
     };
     use crate::math::Vec3;
 
@@ -1420,6 +1556,23 @@ mod tests {
         assert_eq!(adjust_camera_max_speed(19.79, 120.0, 20.0, true), 19.8);
         assert_eq!(camera_speed_limit(5.0), 4.95);
         assert_eq!(camera_speed_limit(20.0), 19.8);
+    }
+
+    #[test]
+    fn obj_loader_triangulates_and_normalizes_a_quad() {
+        let path = std::env::temp_dir().join(format!("reray-obj-test-{}.obj", std::process::id()));
+        std::fs::write(&path, "v 10 0 0\nv 14 0 0\nv 14 2 0\nv 10 2 0\nf 1 2 3 4\n").unwrap();
+        let imported = load_obj_mesh(path.to_str().unwrap(), Vec3::default()).unwrap();
+        let _ = std::fs::remove_file(path);
+
+        assert_eq!(imported.triangles.len(), 2);
+        let max_abs_coordinate = imported
+            .triangles
+            .iter()
+            .flat_map(|triangle| [triangle.a, triangle.b, triangle.c])
+            .map(|vertex| vertex.x.abs().max(vertex.y.abs()).max(vertex.z.abs()))
+            .fold(0.0, f64::max);
+        assert!((max_abs_coordinate - 1.0).abs() < 1.0e-10);
     }
 
     #[test]
