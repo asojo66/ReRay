@@ -9,7 +9,7 @@ permissions:
   contents: write # Necesario para crear la Release y subir archivos
 
 jobs:
-  build-and-release:
+  build:
     strategy:
       matrix:
         include:
@@ -37,8 +37,12 @@ jobs:
       - name: Caché de dependencias de Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Instalar dependencias de Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev
+
       - name: Compilar binario (release)
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Renombrar binario para distribución
         shell: bash
@@ -50,7 +54,36 @@ jobs:
             cp target/${{ matrix.target }}/release/${BIN_NAME} ${{ matrix.artifact_name }}
           fi
 
+      - name: Guardar binario para la Release
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+  # Solo se publica si han compilado todas las plataformas.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Descargar binarios
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Leer las notas del mensaje del tag
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+
       - name: Publicar en GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.artifact_name }}
+          files: dist/*
+          body_path: notes.md
+          fail_on_unmatched_files: true

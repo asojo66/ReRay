@@ -99,6 +99,14 @@ cargo clippy --all-targets
 
 The intersection code exists both on the CPU, where it is tested, and in the shader. A change to one needs the same change in the other.
 
+## Credits
+
+The car is [Red Car](https://poly.pizza/m/dVLJ5CjB0h) by [J-Toastie](https://poly.pizza/u/J-Toastie), from Poly Pizza, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## Use of AI
+
+Parts of this project were developed with the help of AI tools.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except for the car model, which keeps [its own license](#credits).
