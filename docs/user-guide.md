@@ -27,7 +27,7 @@ To quit, use **File > Quit** or close the window. If you changed any object, the
 | `Shift` / `Ctrl` | Move up / down |
 | Mouse | Look around (hold the right button while the menu is open) |
 | Arrows | Look around |
-| Wheel | Change your top speed while looking around |
+| Wheel | Change your top speed, with the pointer over the scene. With Camera velocity on, the steps get finer near `c` |
 | `Space` | Play or pause |
 | `,` / `.` | Step time backwards / forwards while held |
 | `F` | Double the playback speed while held |

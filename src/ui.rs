@@ -62,7 +62,7 @@ const SHORTCUTS: [(&str, &str); 17] = [
         "Look around (hold right button while the menu is open)",
     ),
     ("Arrows", "Look around"),
-    ("Wheel", "Change top camera speed while flying"),
+    ("Wheel", "Change your top speed"),
     ("Space", "Play or pause"),
     (", / .", "Step time backwards / forwards"),
     ("F", "Double playback speed while held"),

@@ -14,11 +14,16 @@ const CAMERA_ACCELERATION: f64 = 24.0;
 const CAMERA_BRAKING: f64 = 18.0;
 const CAMERA_INITIAL_MAX_SPEED_FRACTION: f64 = 0.5;
 const CAMERA_MAX_SPEED_FRACTION: f64 = 0.99;
-const CAMERA_SPEED_WHEEL_STEP: f64 = 0.05;
+/// Growth of the top speed per wheel notch, and its smallest change as a fraction of `c`.
+const CAMERA_SPEED_WHEEL_FACTOR: f64 = 1.2;
+const CAMERA_SPEED_WHEEL_MIN_STEP: f64 = 0.02;
+/// Rapidity per wheel notch when the speed of light is the limit.
+const CAMERA_RAPIDITY_WHEEL_STEP: f64 = 0.15;
 const CAMERA_TURN_SPEED: f64 = 1.5;
 const CAMERA_MOUSE_SENSITIVITY: f64 = 0.003;
 const MAX_RENDER_PIXELS: usize = 4_000_000;
 const NOTICE_SECONDS: f64 = 6.0;
+const SPEED_NOTICE_SECONDS: f64 = 1.5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -447,15 +452,21 @@ impl App {
                     pitch += mouse.y as f64 * screen_height() as f64 * pixels;
                 }
                 self.skip_mouse_delta = false;
-                let (_, wheel) = mouse_wheel();
-                if wheel != 0.0 {
-                    self.camera_max_speed = adjust_camera_max_speed(
-                        self.camera_max_speed,
-                        wheel as f64,
-                        self.scene.physics.light_speed,
-                        self.scene.physics.camera_velocity,
-                    );
-                }
+            }
+            let (_, wheel) = mouse_wheel();
+            if wheel != 0.0 && (self.looking || !focus.pointer) {
+                self.camera_max_speed = adjust_camera_max_speed(
+                    self.camera_max_speed,
+                    wheel as f64,
+                    self.scene.physics.light_speed,
+                    self.scene.physics.camera_velocity,
+                );
+                let beta = self.camera_max_speed / self.scene.physics.light_speed;
+                self.notice = Some(Notice {
+                    text: format!("Top speed {beta:.2} c"),
+                    is_error: false,
+                    expires: get_time() + SPEED_NOTICE_SECONDS,
+                });
             }
             if yaw != 0.0 || pitch != 0.0 {
                 self.camera.rotate(yaw, pitch);
@@ -626,11 +637,20 @@ fn adjust_camera_max_speed(
         wheel_delta
     }
     .clamp(-4.0, 4.0);
-    let updated = (current + wheel_steps * CAMERA_SPEED_WHEEL_STEP).max(0.0);
     if enforce_physical_limit {
-        updated.min(camera_speed_limit(light_speed))
+        // Even steps of rapidity get finer and finer near the speed of light.
+        let limit = camera_speed_limit(light_speed);
+        let rapidity = (current.min(limit) / light_speed).atanh();
+        let updated = (rapidity + wheel_steps * CAMERA_RAPIDITY_WHEEL_STEP).max(0.0);
+        (updated.tanh() * light_speed).min(limit)
     } else {
-        updated
+        let scaled = current * CAMERA_SPEED_WHEEL_FACTOR.powf(wheel_steps);
+        let shifted = current + wheel_steps * CAMERA_SPEED_WHEEL_MIN_STEP * light_speed;
+        if wheel_steps > 0.0 {
+            scaled.max(shifted)
+        } else {
+            scaled.min(shifted).max(0.0)
+        }
     }
 }
 
@@ -735,13 +755,26 @@ mod tests {
     fn mouse_wheel_changes_camera_max_speed_with_limits() {
         assert!(adjust_camera_max_speed(2.5, 1.0, 5.0, false) > 2.5);
         assert!(adjust_camera_max_speed(2.5, -1.0, 5.0, false) < 2.5);
-        assert!((adjust_camera_max_speed(2.5, 120.0, 5.0, false) - 2.55).abs() < 1.0e-10);
-        assert!((adjust_camera_max_speed(2.5, 60.0, 5.0, false) - 2.525).abs() < 1.0e-10);
-        assert!((adjust_camera_max_speed(2.5, 0.5, 5.0, false) - 2.525).abs() < 1.0e-10);
-        assert_eq!(adjust_camera_max_speed(100.0, 120.0, 5.0, false), 100.05);
-        assert_eq!(adjust_camera_max_speed(0.01, -120.0, 5.0, false), 0.0);
-        assert_eq!(adjust_camera_max_speed(4.94, 120.0, 5.0, true), 4.95);
-        assert_eq!(adjust_camera_max_speed(19.79, 120.0, 20.0, true), 19.8);
+        // A notch counts the same whether the system reports 1 or 120.
+        let notch = adjust_camera_max_speed(2.5, 1.0, 5.0, false);
+        assert!((notch - 3.0).abs() < 1.0e-10);
+        assert_eq!(notch, adjust_camera_max_speed(2.5, 120.0, 5.0, false));
+        assert!((adjust_camera_max_speed(notch, -1.0, 5.0, false) - 2.5).abs() < 1.0e-10);
+        // It can stop and start again.
+        assert_eq!(adjust_camera_max_speed(0.05, -1.0, 5.0, false), 0.0);
+        assert!(adjust_camera_max_speed(0.0, 1.0, 5.0, false) > 0.0);
+
+        let mut speed = 2.5;
+        let mut notches = 0;
+        while speed < camera_speed_limit(5.0) {
+            let faster = adjust_camera_max_speed(speed, 1.0, 5.0, true);
+            assert!(faster > speed && faster <= 4.95);
+            speed = faster;
+            notches += 1;
+        }
+        assert!((10..=20).contains(&notches));
+        assert!(adjust_camera_max_speed(speed, -1.0, 5.0, true) < speed);
+        assert_eq!(adjust_camera_max_speed(0.1, -1.0, 5.0, true), 0.0);
         assert_eq!(camera_speed_limit(5.0), 4.95);
         assert_eq!(camera_speed_limit(20.0), 19.8);
     }
