@@ -1,10 +1,10 @@
 <p align="center"><img src="assests/icon/icon-256.png" width="128" alt=""></p>
 
-<h1 align="center">Relativistic Raytracer</h1>
+<h1 align="center">ReRay</h1>
 
-<p align="center">See what objects moving close to the speed of light would really look like, in real time.</p>
+<p align="center">A real-time relativistic ray tracer: see what objects moving close to the speed of light would really look like.</p>
 
-![The editor with the car race example: the same red car at rest and at 0.5, 0.8 and 0.95 c](docs/images/editor.jpg)
+![The ReRay editor with the car race example: the same red car at rest and at 0.5, 0.8 and 0.95 c](docs/images/editor.jpg)
 
 Every ray is traced through space *and* time, and transformed into the frame of each object it may hit. Length contraction, light delay, Terrell rotation, aberration, and the Doppler shift are not added as effects: they come out of the same transformation.
 
@@ -23,7 +23,7 @@ Install [Rust](https://rustup.rs), then run this in the project folder:
 cargo run --release
 ```
 
-The program opens with its menu on the left. Choose a scene from **Examples**, press `Space` to play, and press `Esc` to hide the menu and fly.
+ReRay opens with its menu on the left. Choose a scene from **Examples**, press `Space` to play, and press `Esc` to hide the menu and fly.
 
 To open a scene directly, add its path: `cargo run --release -- scenes/car-race.toml`.
 
@@ -40,7 +40,7 @@ To open a scene directly, add its path: `cargo run --release -- scenes/car-race.
 | `B` | Doppler shift |
 | `V` | See the scene from your own moving frame |
 
-Press `F1` in the program for the full list, or read the [user guide](docs/user-guide.md).
+Press `F1` in ReRay for the full list, or read the [user guide](docs/user-guide.md).
 
 ## One scene, four physics
 

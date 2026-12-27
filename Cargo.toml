@@ -2,7 +2,7 @@
 name = "reray"
 version = "0.1.0"
 edition = "2021"
-description = "Real-time ray tracer for relativistic scenes"
+description = "ReRay, a real-time relativistic ray tracer"
 
 [dependencies]
 egui-macroquad = { version = "0.17.3", default-features = false }

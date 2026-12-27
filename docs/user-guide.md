@@ -1,4 +1,4 @@
-# User guide
+# ReRay user guide
 
 - [The two states: menu and flight](#the-two-states-menu-and-flight)
 - [Controls](#controls)
@@ -12,7 +12,7 @@
 
 ## The two states: menu and flight
 
-The program starts with the **menu open**: a panel on the left, the timeline at the bottom, and the scene in the space that is left. The mouse is free. Hold the right button over the scene to look around.
+ReRay starts with the **menu open**: a panel on the left, the timeline at the bottom, and the scene in the space that is left. The mouse is free. Hold the right button over the scene to look around.
 
 Press `Esc`, `M`, or the **Fly** button to **fly**: the menu disappears and the mouse turns the camera. A small display shows the physics mode, the time, and your top speed. Press `Esc` or `M` to come back.
 

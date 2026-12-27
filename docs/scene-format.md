@@ -1,6 +1,6 @@
-# Scene file format
+# ReRay scene file format
 
-Scenes are [TOML](https://toml.io) files. Only `version` is required; everything else has a default. This is a complete scene:
+ReRay scenes are [TOML](https://toml.io) files. Only `version` is required; everything else has a default. This is a complete scene:
 
 ```toml
 version = 1

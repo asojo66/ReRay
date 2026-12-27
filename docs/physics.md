@@ -1,4 +1,4 @@
-# How the physics works
+# How the physics of ReRay works
 
 - [The idea](#the-idea)
 - [The four modes](#the-four-modes)
@@ -12,7 +12,7 @@
 
 ## The idea
 
-A photograph collects the light that reaches the camera at one instant. To find what a pixel shows, the program follows its light backwards: a point that moves away from the camera through space and also *back in time*, at the speed of light.
+A photograph collects the light that reaches the camera at one instant. To find what a pixel shows, ReRay follows its light backwards: a point that moves away from the camera through space and also *back in time*, at the speed of light.
 
 An ordinary ray tracer would need to know where each object was at every moment along that path. Here it is the other way around: the ray, with its four coordinates `(t, x, y, z)`, is transformed into the frame where the object is at rest. There, the object is an ordinary still sphere or cube, and the intersection is an ordinary one.
 
