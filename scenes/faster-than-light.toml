@@ -1,0 +1,38 @@
+version = 1
+title = "Faster than light"
+description = "In a Galilean world with finite light speed, a ball crosses the view at 2 c. It outruns its own light: nothing is seen at first, then two images appear at once and separate, the left one playing backwards."
+
+[camera]
+position = [0.0, 0.0, 1.5]
+azimuth = 90.0
+fov = 120.0
+
+[physics]
+mode = "galilean-finite"
+
+[time]
+start = 1.0
+end = 4.0
+current = 1.5
+speed = 0.25
+
+[[objects]]
+name = "Ball at 2 c"
+shape = "sphere"
+position = [0.0, 8.0, 1.8]
+velocity = [2.0, 0.0, 0.0]
+radius = 1.0
+color = [0.1, 0.8, 1.0]
+
+[[objects]]
+name = "Same ball at 0.5 c"
+shape = "sphere"
+position = [0.0, 11.0, 4.5]
+velocity = [0.5, 0.0, 0.0]
+radius = 1.0
+color = [1.0, 0.6, 0.2]
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]

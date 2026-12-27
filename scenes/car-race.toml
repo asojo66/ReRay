@@ -1,0 +1,68 @@
+version = 1
+title = "Car race"
+description = "Four identical cars cross the starting line at t = 0 at 0, 0.5, 0.8 and 0.95 c. They contract, shear and change color with their speed. Press B for the Doppler shift, or V to drive along and see what the drivers see."
+
+[camera]
+position = [-1.0, -5.0, 2.4]
+azimuth = 78.0
+elevation = -14.0
+fov = 95.0
+
+[physics]
+mode = "lorentz-finite"
+
+[time]
+start = -1.5
+end = 4.0
+current = 1.6
+speed = 0.5
+
+[[objects]]
+name = "Track"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [0.5, 0.5, 0.55]
+
+[[objects]]
+name = "Car at 0 c"
+shape = "mesh"
+file = "builtin:car"
+position = [0.0, 0.0, 0.35]
+velocity = [0.0, 0.0, 0.0]
+rotation_x = 90.0
+rotation_z = 90.0
+scale = 1.2
+color = [1.0, 1.0, 1.0]
+
+[[objects]]
+name = "Car at 0.5 c"
+shape = "mesh"
+file = "builtin:car"
+position = [0.0, 2.2, 0.35]
+velocity = [0.5, 0.0, 0.0]
+rotation_x = 90.0
+rotation_z = 90.0
+scale = 1.2
+color = [1.0, 1.0, 1.0]
+
+[[objects]]
+name = "Car at 0.8 c"
+shape = "mesh"
+file = "builtin:car"
+position = [0.0, 4.4, 0.35]
+velocity = [0.8, 0.0, 0.0]
+rotation_x = 90.0
+rotation_z = 90.0
+scale = 1.2
+color = [1.0, 1.0, 1.0]
+
+[[objects]]
+name = "Car at 0.95 c"
+shape = "mesh"
+file = "builtin:car"
+position = [0.0, 6.6, 0.35]
+velocity = [0.95, 0.0, 0.0]
+rotation_x = 90.0
+rotation_z = 90.0
+scale = 1.2
+color = [1.0, 1.0, 1.0]

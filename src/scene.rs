@@ -1,19 +1,27 @@
 // The CPU intersection path remains available to unit tests as a reference implementation.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use crate::bvh::{self, BvhNode};
 use crate::math::{PhysicsMode, Ray, Rotation, Vec3, PI};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MAX_SCENE_OBJECTS: usize = 32;
+
+static NEXT_GEOMETRY_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshTriangle {
     pub a: Vec3,
     pub b: Vec3,
     pub c: Vec3,
+    /// Material color, multiplied by the color of the whole mesh.
+    pub color: Vec3,
 }
 
+#[derive(Clone)]
 pub struct MeshObject {
-    pub name: String,
+    /// File the mesh was imported from.
+    pub source: String,
     pub position: Vec3,
     pub speed: Vec3,
     pub omega1: f64,
@@ -21,13 +29,16 @@ pub struct MeshObject {
     pub scale: f64,
     pub color: Vec3,
     pub triangles: Vec<MeshTriangle>,
+    pub nodes: Vec<BvhNode>,
+    /// Identifies the immutable geometry so the renderer uploads it only once.
+    pub geometry_id: u64,
     local_z: Rotation,
     local_x: Rotation,
 }
 
 impl MeshObject {
     pub fn from_triangles(
-        name: String,
+        source: String,
         position: Vec3,
         triangles: Vec<MeshTriangle>,
         color: Vec3,
@@ -60,16 +71,18 @@ impl MeshObject {
             return Err("OBJ geometry has zero or invalid size".to_owned());
         }
         let normalize = |vertex: Vec3| (vertex - center) * (2.0 / extent);
-        let triangles = triangles
+        let mut triangles: Vec<_> = triangles
             .into_iter()
             .map(|triangle| MeshTriangle {
                 a: normalize(triangle.a),
                 b: normalize(triangle.b),
                 c: normalize(triangle.c),
+                color: triangle.color,
             })
             .collect();
+        let nodes = bvh::build(&mut triangles);
         Ok(Self {
-            name,
+            source,
             position,
             speed: Vec3::default(),
             omega1: 0.0,
@@ -77,6 +90,8 @@ impl MeshObject {
             scale: 1.0,
             color,
             triangles,
+            nodes,
+            geometry_id: NEXT_GEOMETRY_ID.fetch_add(1, Ordering::Relaxed),
             local_z: Rotation::from_axis_angle(Vec3::default()),
             local_x: Rotation::from_axis_angle(Vec3::default()),
         })
@@ -92,7 +107,7 @@ impl MeshObject {
 impl Hittable for MeshObject {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
         let transformed = ray
-            .to_object_frame(self.speed, mode, light_speed)
+            .to_object_frame_about(self.position, self.speed, mode, light_speed)
             .rotate(self.position, self.local_z)
             .rotate(self.position, self.local_x);
         let origin = (transformed.origin.spatial() - self.position) / self.scale;
@@ -104,7 +119,7 @@ impl Hittable for MeshObject {
                 let edge2 = triangle.c - triangle.a;
                 let p = displacement.cross(edge2);
                 let determinant = edge1.dot(p);
-                if determinant.abs() <= 1.0e-10 {
+                if determinant.abs() <= 1.0e-20 {
                     return None;
                 }
                 let inverse = 1.0 / determinant;
@@ -125,7 +140,12 @@ impl Hittable for MeshObject {
                 let normal = edge1.cross(edge2).normalized();
                 let projection = normal.dot(transformed.direction);
                 let lighting = ((projection * projection + 0.1) / 1.1).sqrt();
-                Some(Hit::new(self.color * lighting, parameter, ray, mode))
+                let color = Vec3::new(
+                    self.color.x * triangle.color.x,
+                    self.color.y * triangle.color.y,
+                    self.color.z * triangle.color.z,
+                );
+                Some(Hit::new(color * lighting, parameter, ray, mode))
             })
             .min_by(|left, right| left.distance.total_cmp(&right.distance))
     }
@@ -153,6 +173,7 @@ pub trait Hittable: Sync {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit>;
 }
 
+#[derive(Clone)]
 #[allow(dead_code)]
 pub struct Sphere {
     pub position: Vec3,
@@ -199,7 +220,7 @@ impl Sphere {
 impl Hittable for Sphere {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
         let transformed = ray
-            .to_object_frame(self.speed, mode, light_speed)
+            .to_object_frame_about(self.position, self.speed, mode, light_speed)
             .rotate(self.position, self.local_z)
             .rotate(self.position, self.local_x);
         let direction = transformed.direction;
@@ -240,6 +261,7 @@ impl Hittable for Sphere {
     }
 }
 
+#[derive(Clone)]
 pub struct Plane {
     pub normal: Vec3,
     pub constant: f64,
@@ -292,9 +314,22 @@ impl Plane {
     }
 
     fn transform_ray(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Ray {
-        ray.to_object_frame(self.speed, mode, light_speed)
+        ray.to_object_frame_about(self.anchor(), self.speed, mode, light_speed)
             .rotate(self.rotation_position, self.local_z)
             .rotate(self.rotation_position, self.local_x)
+    }
+}
+
+impl Plane {
+    /// The point of the plane nearest to the rotation pivot.
+    fn anchor(&self) -> Vec3 {
+        let distance = self.constant - self.rotation_position.dot(self.normal);
+        rotate_about_pivot(
+            self.rotation_position + self.normal * distance,
+            self.rotation_position,
+            self.omega1,
+            self.omega2,
+        )
     }
 }
 
@@ -326,6 +361,7 @@ impl Hittable for Plane {
     }
 }
 
+#[derive(Clone)]
 pub struct Rectangle {
     pub position: Vec3,
     pub normal: Vec3,
@@ -386,9 +422,21 @@ impl Rectangle {
     }
 
     fn transform_ray(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Ray {
-        ray.to_object_frame(self.speed, mode, light_speed)
+        ray.to_object_frame_about(self.anchor(), self.speed, mode, light_speed)
             .rotate(self.rotation_position, self.local_z)
             .rotate(self.rotation_position, self.local_x)
+    }
+}
+
+impl Rectangle {
+    /// The center of the rectangle once rotated.
+    fn anchor(&self) -> Vec3 {
+        rotate_about_pivot(
+            self.position,
+            self.rotation_position,
+            self.omega1,
+            self.omega2,
+        )
     }
 }
 
@@ -434,6 +482,7 @@ impl Rectangle {
     }
 }
 
+#[derive(Clone)]
 pub struct Cube {
     pub position: Vec3,
     pub speed: Vec3,
@@ -541,7 +590,10 @@ impl Cube {
 impl Hittable for Cube {
     fn hit(&self, ray: Ray, mode: PhysicsMode, light_speed: f64) -> Option<Hit> {
         let first_face = self.faces.first()?;
-        let transformed = first_face.transform_ray(ray, mode, light_speed);
+        let transformed = ray
+            .to_object_frame_about(self.position, self.speed, mode, light_speed)
+            .rotate(self.position, first_face.local_z)
+            .rotate(self.position, first_face.local_x);
         nearest_hit(
             self.faces
                 .iter()
@@ -550,6 +602,7 @@ impl Hittable for Cube {
     }
 }
 
+#[derive(Clone)]
 pub enum SceneObject {
     Sphere(Sphere),
     Plane(Plane),
@@ -565,7 +618,28 @@ impl SceneObject {
             Self::Plane(_) => "Plane",
             Self::Rectangle(_) => "Rectangle",
             Self::Cube(_) => "Cube",
-            Self::Mesh(_) => "OBJ Mesh",
+            Self::Mesh(_) => "Mesh",
+        }
+    }
+
+    /// Rotation angles in radians: around Z and around X, which is applied first.
+    pub fn rotation(&self) -> (f64, f64) {
+        match self {
+            Self::Sphere(sphere) => (sphere.omega1, sphere.omega2),
+            Self::Plane(plane) => (plane.omega1, plane.omega2),
+            Self::Rectangle(rectangle) => (rectangle.omega1, rectangle.omega2),
+            Self::Cube(cube) => (cube.theta, cube.phi),
+            Self::Mesh(mesh) => (mesh.omega1, mesh.omega2),
+        }
+    }
+
+    pub fn color(&self) -> Vec3 {
+        match self {
+            Self::Sphere(sphere) => sphere.color,
+            Self::Plane(plane) => plane.color,
+            Self::Rectangle(rectangle) => rectangle.color,
+            Self::Cube(cube) => cube.color,
+            Self::Mesh(mesh) => mesh.color,
         }
     }
 
@@ -579,66 +653,22 @@ impl SceneObject {
         }
     }
 
-    pub fn mesh_triangle_count(&self) -> usize {
+    /// Point that is at its configured place at `t = 0` in every mode.
+    pub fn anchor(&self) -> Vec3 {
         match self {
-            Self::Mesh(mesh) => mesh.triangles.len(),
-            _ => 0,
+            Self::Sphere(sphere) => sphere.position,
+            Self::Plane(plane) => plane.anchor(),
+            Self::Rectangle(rectangle) => rectangle.anchor(),
+            Self::Cube(cube) => cube.position,
+            Self::Mesh(mesh) => mesh.position,
         }
     }
 
     pub fn center_at_time(&self, mode: PhysicsMode, light_speed: f64, time: f64) -> Option<Vec3> {
-        let (position, pivot, velocity, omega1, omega2) = match self {
-            Self::Sphere(sphere) => (
-                sphere.position,
-                sphere.position,
-                sphere.speed,
-                sphere.omega1,
-                sphere.omega2,
-            ),
-            Self::Plane(_) => return None,
-            Self::Rectangle(rectangle) => (
-                rectangle.position,
-                rectangle.rotation_position,
-                rectangle.speed,
-                rectangle.omega1,
-                rectangle.omega2,
-            ),
-            Self::Cube(cube) => (
-                cube.position,
-                cube.position,
-                cube.speed,
-                cube.theta,
-                cube.phi,
-            ),
-            Self::Mesh(mesh) => (
-                mesh.position,
-                mesh.position,
-                mesh.speed,
-                mesh.omega1,
-                mesh.omega2,
-            ),
-        };
-
-        let center = (position - pivot)
-            .rotate(Vec3::new(0.0, omega2, 0.0))
-            .rotate(Vec3::new(0.0, 0.0, omega1))
-            + pivot;
-        match mode {
-            PhysicsMode::Galilean | PhysicsMode::Instantaneous => Some(center + velocity * time),
-            PhysicsMode::Relativistic | PhysicsMode::RelativisticInstantaneous => {
-                let speed = velocity.norm();
-                if speed >= light_speed {
-                    return None;
-                }
-                if speed <= 1.0e-10 {
-                    return Some(center);
-                }
-                let axis = velocity / speed;
-                let gamma = 1.0 / (1.0 - (speed / light_speed).powi(2)).sqrt();
-                let parallel = axis * center.dot(axis);
-                Some(center - parallel + parallel / gamma + velocity * time)
-            }
+        if matches!(self, Self::Plane(_)) || !self.is_valid_for_mode(mode, light_speed) {
+            return None;
         }
+        Some(self.anchor() + self.velocity() * time)
     }
 
     pub fn is_valid_for_mode(&self, mode: PhysicsMode, light_speed: f64) -> bool {
@@ -675,13 +705,22 @@ impl Hittable for SceneObject {
     }
 }
 
+/// Inverse of the rotations applied to rays: first around X, then around Z.
+fn rotate_about_pivot(point: Vec3, pivot: Vec3, omega1: f64, omega2: f64) -> Vec3 {
+    (point - pivot)
+        .rotate(Vec3::new(omega2, 0.0, 0.0))
+        .rotate(Vec3::new(0.0, 0.0, omega1))
+        + pivot
+}
+
 fn plane_basis(normal: Vec3) -> (Vec3, Vec3) {
-    if normal.cross(Vec3::new(0.0, 0.0, 1.0)).norm() <= 1.0e-10 {
-        (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))
+    let horizontal = normal.cross(Vec3::new(0.0, 0.0, 1.0));
+    let e2 = if horizontal.norm() <= 1.0e-10 {
+        Vec3::new(1.0, 0.0, 0.0)
     } else {
-        let e2 = normal.cross(Vec3::new(0.0, 0.0, 1.0)).normalized();
-        (e2, e2.cross(normal).normalized())
-    }
+        horizontal.normalized()
+    };
+    (e2, e2.cross(normal).normalized())
 }
 
 fn nearest_hit(hits: impl Iterator<Item = Hit>) -> Option<Hit> {
@@ -751,8 +790,8 @@ pub fn render_pixel(
 #[cfg(test)]
 mod tests {
     use super::{
-        default_scene, render_pixel, Hittable, MeshObject, MeshTriangle, Rectangle, SceneObject,
-        Sphere,
+        default_scene, render_pixel, Cube, Hittable, MeshObject, MeshTriangle, Plane, Rectangle,
+        SceneObject, Sphere,
     };
     use crate::math::{Camera, PhysicsMode, Ray, Vec3, Vec4, C};
 
@@ -779,6 +818,7 @@ mod tests {
                 a: Vec3::new(-1.0, -1.0, 0.0),
                 b: Vec3::new(1.0, -1.0, 0.0),
                 c: Vec3::new(0.0, 1.0, 0.0),
+                color: Vec3::new(1.0, 1.0, 1.0),
             }],
             Vec3::new(1.0, 0.0, 0.0),
         )
@@ -797,6 +837,7 @@ mod tests {
                     a: Vec3::new(x, 0.0, 0.0),
                     b: Vec3::new(x + 0.5, 0.0, 0.0),
                     c: Vec3::new(x, 0.5, 0.0),
+                    color: Vec3::new(1.0, 1.0, 1.0),
                 }
             })
             .collect();
@@ -829,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn lorentz_center_includes_contraction_and_motion() {
+    fn lorentz_center_starts_at_the_configured_position() {
         let sphere = SceneObject::Sphere(Sphere::new(
             Vec3::new(5.0, 2.0, 0.0),
             1.0,
@@ -842,9 +883,99 @@ mod tests {
         let center = sphere
             .center_at_time(PhysicsMode::Relativistic, C, 2.0)
             .unwrap();
-        let gamma = 1.0 / (1.0_f64 - (3.0_f64 / C).powi(2)).sqrt();
-        assert!((center.x - (5.0 / gamma + 6.0)).abs() < 1.0e-10);
-        assert!((center.y - 2.0).abs() < 1.0e-10);
+        assert!((center - Vec3::new(11.0, 2.0, 0.0)).norm() < 1.0e-10);
+    }
+
+    #[test]
+    fn lorentz_objects_contract_around_their_configured_position() {
+        let speed = Vec3::new(4.0, 0.0, 0.0);
+        let half_length = 0.6; // gamma = 5/3 at 0.8c, for a rest half-length of 1.
+        let sphere = Sphere::new(
+            Vec3::new(5.0, 0.0, 0.0),
+            1.0,
+            0.0,
+            0.0,
+            speed,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let cube = Cube::new(
+            Vec3::new(5.0, 0.0, 0.0),
+            speed,
+            0.0,
+            0.0,
+            Vec3::new(2.0, 2.0, 2.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        for (origin, direction) in [(0.0, 1.0), (10.0, -1.0)] {
+            let ray = Ray::new(
+                Vec4::new(origin, 0.1, 0.1, 0.0),
+                Vec3::new(direction, 0.0, 0.0),
+                C,
+            );
+            let mode = PhysicsMode::RelativisticInstantaneous;
+            let cube_hit = cube.hit(ray, mode, C).unwrap();
+            let sphere_hit = sphere.hit(ray, mode, C).unwrap();
+            assert!((cube_hit.distance - (5.0 - half_length)).abs() < 1.0e-10);
+            let sphere_half = half_length * 0.98_f64.sqrt();
+            assert!((sphere_hit.distance - (5.0 - sphere_half)).abs() < 1.0e-10);
+        }
+    }
+
+    #[test]
+    fn pivoted_rectangles_and_planes_keep_their_place_in_lorentz_modes() {
+        let pivot = Vec3::new(4.0, 0.0, 0.0);
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let speed = Vec3::new(1.0, 3.0, 2.0);
+        let white = Vec3::new(1.0, 1.0, 1.0);
+        let rectangle = Rectangle::new(
+            Vec3::new(5.0, 2.0, 1.0),
+            normal,
+            2.0,
+            2.0,
+            pivot,
+            0.7,
+            0.6,
+            speed,
+            white,
+        );
+        let plane = Plane::new(normal, 1.0, pivot, 0.7, 0.6, speed, white);
+        for object in [SceneObject::Rectangle(rectangle), SceneObject::Plane(plane)] {
+            let anchor = object.anchor();
+            let ray = Ray::new(Vec4::default(), anchor, C);
+            for mode in [
+                PhysicsMode::Instantaneous,
+                PhysicsMode::RelativisticInstantaneous,
+            ] {
+                let hit = object.hit(ray, mode, C).unwrap();
+                assert!((hit.distance - anchor.norm()).abs() < 1.0e-10);
+            }
+        }
+    }
+
+    #[test]
+    fn center_follows_a_rotation_around_an_external_pivot() {
+        let rectangle = Rectangle::new(
+            Vec3::new(5.0, 2.0, 1.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            2.0,
+            2.0,
+            Vec3::new(4.0, 0.0, 0.0),
+            0.7,
+            0.6,
+            Vec3::default(),
+            Vec3::new(1.0, 1.0, 1.0),
+        );
+        let object = SceneObject::Rectangle(rectangle);
+        let center = object
+            .center_at_time(PhysicsMode::Instantaneous, C, 0.0)
+            .unwrap();
+        let SceneObject::Rectangle(rectangle) = object else {
+            unreachable!()
+        };
+        let ray = Ray::new(Vec4::default(), center, C);
+        let transformed = rectangle.transform_ray(ray, PhysicsMode::Instantaneous, C);
+
+        assert!((transformed.at(center.norm()) - rectangle.position).norm() < 1.0e-10);
     }
 
     #[test]
@@ -878,7 +1009,7 @@ mod tests {
                 to_center,
                 ray_speed,
             );
-            let object_ray = ray.to_object_frame(object.velocity(), mode, C);
+            let object_ray = ray.to_object_frame_about(object.anchor(), object.velocity(), mode, C);
             let hit_at_center = object_ray.at(distance / ray_speed);
 
             assert!((hit_at_center - rest_center).norm() < 1.0e-10);

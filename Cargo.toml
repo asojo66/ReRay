@@ -2,7 +2,15 @@
 name = "reray"
 version = "0.1.0"
 edition = "2021"
+description = "Real-time ray tracer for relativistic scenes"
 
 [dependencies]
+egui-macroquad = { version = "0.17.3", default-features = false }
 macroquad = "0.4.14"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+serde = { version = "1", features = ["derive"] }
 tobj = "4.0.3"
+toml = "0.8"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }

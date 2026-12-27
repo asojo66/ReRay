@@ -1,16 +1,21 @@
 // The CPU intersection path remains available to unit tests as a reference implementation.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use serde::{Deserialize, Serialize};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 pub const C: f64 = 5.0;
 pub const PI: f64 = std::f64::consts::PI;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PhysicsMode {
+    #[serde(rename = "lorentz-finite")]
     Relativistic,
+    #[serde(rename = "galilean-finite")]
     Galilean,
+    #[serde(rename = "galilean-instantaneous")]
     Instantaneous,
+    #[serde(rename = "lorentz-instantaneous")]
     RelativisticInstantaneous,
 }
 
@@ -28,10 +33,10 @@ impl PhysicsMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Relativistic => "LORENTZ",
-            Self::Galilean => "GALILEAN",
-            Self::Instantaneous => "GALILEAN INSTANTANEOUS",
-            Self::RelativisticInstantaneous => "LORENTZ INSTANTANEOUS",
+            Self::Relativistic => "Lorentz, finite light speed",
+            Self::Galilean => "Galilean, finite light speed",
+            Self::Instantaneous => "Galilean, instantaneous",
+            Self::RelativisticInstantaneous => "Lorentz, instantaneous",
         }
     }
 }
@@ -97,9 +102,9 @@ impl Vec3 {
 
     pub fn clamp_color(self) -> [u8; 4] {
         [
-            (self.x.clamp(0.0, 1.0) * 255.0) as u8,
-            (self.y.clamp(0.0, 1.0) * 255.0) as u8,
-            (self.z.clamp(0.0, 1.0) * 255.0) as u8,
+            (self.x.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (self.y.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (self.z.clamp(0.0, 1.0) * 255.0).round() as u8,
             255,
         ]
     }
@@ -305,6 +310,12 @@ impl Ray {
         self.distance_per_parameter
     }
 
+    /// Observed over emitted frequency for an object-frame ray in Lorentz finite mode. The camera
+    /// ray advances one unit of time per parameter and frequency is inverse to that interval.
+    pub fn doppler_factor(self) -> f64 {
+        1.0 / self.time_per_parameter
+    }
+
     pub fn at(self, parameter: f64) -> Vec3 {
         self.origin.spatial() + self.displacement_per_parameter() * parameter
     }
@@ -335,6 +346,28 @@ impl Ray {
                 let boost = LorentzBoost::new(velocity, light_speed);
                 boost.transform_ray(ray, boost.transform_event(self.origin))
             }
+        }
+    }
+
+    /// Object frame whose coordinates agree with the world at the event `(anchor, t = 0)`, so a
+    /// moving object is at `anchor` at that time and contracts around it.
+    pub fn to_object_frame_about(
+        self,
+        anchor: Vec3,
+        velocity: Vec3,
+        mode: PhysicsMode,
+        light_speed: f64,
+    ) -> Self {
+        self.translated(-anchor)
+            .to_object_frame(velocity, mode, light_speed)
+            .translated(anchor)
+    }
+
+    fn translated(self, offset: Vec3) -> Self {
+        let origin = self.origin.spatial() + offset;
+        Self {
+            origin: Vec4::new(origin.x, origin.y, origin.z, self.origin.t),
+            ..self
         }
     }
 
@@ -448,6 +481,18 @@ impl Camera {
             .normalized()
     }
 
+    pub fn position(&self) -> Vec3 {
+        self.position
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        self.focal.normalized()
+    }
+
+    pub fn set_position(&mut self, position: Vec3) {
+        self.position = position;
+    }
+
     pub fn translate(&mut self, displacement: Vec3) {
         self.position = self.position + displacement;
     }
@@ -511,20 +556,62 @@ impl Camera {
     }
 
     pub fn update_ray_plane(&mut self) {
+        // `fov` is the full horizontal angle, so the image plane spans `lx` from edge to edge.
         let width = self.height as f64 * self.aspect_ratio;
         let lx = 2.0 * self.focal.norm() * (self.fov * PI / 360.0).tan();
         let ly = lx / self.aspect_ratio;
-        self.ray_step_x = self.u * (lx / 2.0 / width);
-        self.ray_step_y = self.v * (ly / 2.0 / self.height as f64);
+        self.ray_step_x = self.u * (lx / width);
+        self.ray_step_y = self.v * (ly / self.height as f64);
+        // Rays go through pixel centers, half a step inside the edges.
         self.ray_plane_origin = self.focal
-            - self.ray_step_x * (width / 2.0)
-            - self.ray_step_y * (self.height as f64 / 2.0);
+            - self.ray_step_x * ((width - 1.0) / 2.0)
+            - self.ray_step_y * ((self.height as f64 - 1.0) / 2.0);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{PhysicsMode, Ray, Rotation, Vec3, Vec4, C, PI};
+
+    #[test]
+    fn image_edges_span_the_configured_field_of_view() {
+        let (width, height) = (400, 200);
+        let camera = super::Camera::new(
+            Vec3::default(),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            120.0,
+            height,
+            2.0,
+        );
+        let (_, plane, step_x, step_y) = camera.gpu_ray_parameters();
+        let middle_row = step_y * (height as f64 / 2.0 - 0.5);
+        let left = (plane + middle_row - step_x * 0.5).normalized();
+        let right = (plane + middle_row + step_x * (width as f64 - 0.5)).normalized();
+        let center = plane + middle_row + step_x * (width as f64 / 2.0 - 0.5);
+
+        assert!((left.dot(right).acos().to_degrees() - 120.0).abs() < 1.0e-9);
+        assert!((center - Vec3::new(1.0, 0.0, 0.0)).norm() < 1.0e-12);
+    }
+
+    #[test]
+    fn doppler_factor_matches_the_textbook_formula() {
+        let velocity = Vec3::new(2.0, -3.0, 1.0);
+        let direction = Vec3::new(0.3, 0.9, -0.2).normalized();
+        let beta = velocity.norm() / C;
+        let gamma = 1.0 / (1.0 - beta * beta).sqrt();
+        let expected = 1.0 / (gamma * (1.0 + velocity.dot(direction) / C));
+        let ray = Ray::new(Vec4::default(), direction, C);
+        let moving_object = ray.to_object_frame(velocity, PhysicsMode::Relativistic, C);
+        assert!((moving_object.doppler_factor() - expected).abs() < 1.0e-12);
+
+        // Only relative motion matters: an equal camera velocity cancels the shift.
+        let comoving = ray
+            .with_camera_velocity(velocity, PhysicsMode::Relativistic, C)
+            .to_object_frame(velocity, PhysicsMode::Relativistic, C);
+        assert!((comoving.doppler_factor() - 1.0).abs() < 1.0e-12);
+        assert!((comoving.direction - direction).norm() < 1.0e-12);
+    }
 
     #[test]
     fn rotation_preserves_length() {

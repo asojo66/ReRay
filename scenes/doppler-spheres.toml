@@ -1,0 +1,83 @@
+version = 1
+title = "Doppler spheres"
+description = "Seven identical white spheres. From left to right they go from receding at 0.6 c to approaching at 0.6 c, passing the same line at t = 0. Press B to compare color alone with color and beaming, and try the sun temperature."
+
+[camera]
+position = [-9.0, 0.0, 1.4]
+fov = 90.0
+
+[physics]
+mode = "lorentz-finite"
+
+[time]
+start = 0.0
+end = 3.5
+current = 2.2
+speed = 0.5
+
+[light]
+doppler = "color"
+sun_azimuth = 90.0
+sun_elevation = 60.0
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [0.45, 0.45, 0.45]
+
+[[objects]]
+name = "Receding at 0.6 c"
+shape = "sphere"
+position = [0.0, 6.0, 1.2]
+velocity = [0.6, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "Receding at 0.4 c"
+shape = "sphere"
+position = [0.0, 4.0, 1.2]
+velocity = [0.4, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "Receding at 0.2 c"
+shape = "sphere"
+position = [0.0, 2.0, 1.2]
+velocity = [0.2, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "At rest"
+shape = "sphere"
+position = [0.0, 0.0, 1.2]
+velocity = [-0.0, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "Approaching at 0.2 c"
+shape = "sphere"
+position = [0.0, -2.0, 1.2]
+velocity = [-0.2, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "Approaching at 0.4 c"
+shape = "sphere"
+position = [0.0, -4.0, 1.2]
+velocity = [-0.4, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]
+
+[[objects]]
+name = "Approaching at 0.6 c"
+shape = "sphere"
+position = [0.0, -6.0, 1.2]
+velocity = [-0.6, 0.0, 0.0]
+radius = 0.8
+color = [0.9, 0.9, 0.9]

@@ -1,0 +1,81 @@
+version = 1
+title = "Ladder in the barn"
+description = "A 7 m ladder crosses a 4 m barn at 0.866 c, where lengths halve. At t = 0 it fits between both gates at once, as measured in the barn frame. Compare with Galilean instantaneous (1), where it never fits, and Lorentz finite (4), which shows what an eye would see."
+
+[camera]
+position = [0.0, -6.5, 2.6]
+azimuth = 90.0
+elevation = -12.0
+fov = 85.0
+
+[physics]
+mode = "lorentz-instantaneous"
+
+[time]
+start = -2.0
+end = 2.0
+current = 0.0
+speed = 0.5
+
+[[objects]]
+name = "Ladder, 7 m long at rest"
+shape = "cube"
+position = [0.0, 0.0, 1.0]
+velocity = [0.8660254, 0.0, 0.0]
+size = [7.0, 0.4, 0.4]
+color = [0.95, 0.3, 0.2]
+
+[[objects]]
+name = "Entrance, near post"
+shape = "cube"
+position = [-2.0, -1.0, 1.1]
+size = [0.15, 0.15, 2.2]
+color = [0.3, 0.6, 1.0]
+
+[[objects]]
+name = "Entrance, far post"
+shape = "cube"
+position = [-2.0, 1.0, 1.1]
+size = [0.15, 0.15, 2.2]
+color = [0.3, 0.6, 1.0]
+
+[[objects]]
+name = "Entrance lintel"
+shape = "cube"
+position = [-2.0, 0.0, 2.27]
+size = [0.15, 2.15, 0.15]
+color = [0.3, 0.6, 1.0]
+
+[[objects]]
+name = "Exit, near post"
+shape = "cube"
+position = [2.0, -1.0, 1.1]
+size = [0.15, 0.15, 2.2]
+color = [0.35, 0.8, 0.35]
+
+[[objects]]
+name = "Exit, far post"
+shape = "cube"
+position = [2.0, 1.0, 1.1]
+size = [0.15, 0.15, 2.2]
+color = [0.35, 0.8, 0.35]
+
+[[objects]]
+name = "Exit lintel"
+shape = "cube"
+position = [2.0, 0.0, 2.27]
+size = [0.15, 2.15, 0.15]
+color = [0.35, 0.8, 0.35]
+
+[[objects]]
+name = "Barn floor, 4 m long"
+shape = "cube"
+position = [0.0, 0.0, 0.03]
+size = [4.15, 2.15, 0.06]
+color = [0.75, 0.6, 0.4]
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [0.55, 0.55, 0.55]

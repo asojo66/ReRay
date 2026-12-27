@@ -1,47 +1,104 @@
-# Relativistic Raytracer
+<p align="center"><img src="assests/icon/icon-256.png" width="128" alt=""></p>
 
-Ray tracer ported to Rust. Macroquad renders rays in a GPU fragment shader, supporting Metal on macOS and OpenGL elsewhere. The scene keeps the relativistic ray transforms, moving objects, rotations, checker patterns, and the original camera setup.
+<h1 align="center">Relativistic Raytracer</h1>
 
-## Run
+<p align="center">See what objects moving close to the speed of light would really look like, in real time.</p>
 
-Install the stable Rust toolchain, then run:
+![The editor with the car race example: the same red car at rest and at 0.5, 0.8 and 0.95 c](docs/images/editor.jpg)
 
-```powershell
+Every ray is traced through space *and* time, and transformed into the frame of each object it may hit. Length contraction, light delay, Terrell rotation, aberration, and the Doppler shift are not added as effects: they come out of the same transformation.
+
+- **Four kinds of physics** to compare, switched with one key: Galilean or Lorentz, with instantaneous or finite light.
+- **Fly through the scene** at up to 0.99 c and see it from your own moving frame.
+- **Physically based color**: Doppler shift and beaming computed from full spectra, lit by a sun of any temperature.
+- **An editor** for spheres, cubes, rectangles, planes, and `.obj` meshes with their materials.
+- **Scenes in readable files**, with [six examples](#examples) built in.
+- **Runs on the GPU**, meshes with thousands of triangles included.
+
+## Get started
+
+Install [Rust](https://rustup.rs), then run this in the project folder:
+
+```sh
 cargo run --release
 ```
 
-The release profile is recommended. No C++ compiler, CMake, or ffmpeg is needed.
+The program opens with its menu on the left. Choose a scene from **Examples**, press `Space` to play, and press `Esc` to hide the menu and fly.
 
-## Controls
+To open a scene directly, add its path: `cargo run --release -- scenes/car-race.toml`.
 
-- The app starts paused with the editor hidden. `M` opens or closes the in-window scene editor, releasing or recapturing the mouse cursor.
-- With the editor closed: the mouse looks around, `W` / `S` move forward/back, `A` / `D` strafe, `Shift` / `Ctrl` move vertically, and arrows remain an alternate camera-rotation control. `Space` resumes/pauses and `,` / `.` step time.
-- In finite-speed modes, `T` toggles center-delay compensation; the same switch is in the **Physics** tab. It offsets each finite-speed ray by the camera-to-center travel time so the object's center stays aligned with instantaneous modes while the object's shape can still deform. This is a visual, non-physical adjustment.
-- `V` toggles camera-velocity composition; the same switch is in the **Physics** tab. It applies to Galilean finite-speed and both Lorentz modes, including Lorentz instantaneous. Galilean mode composes velocities by vector addition, while Lorentz modes use an inverse Lorentz boost and cap camera speed at `0.99c`. Galilean instantaneous ignores this option.
-- Camera movement accelerates and coasts to a stop. Scroll the mouse wheel while the editor is closed to adjust maximum movement speed in `0.05` units/s steps. With `V` off the maximum has no physical upper bound; with `V` on it is clamped to `0.99c`, using the current physical light speed set in the Physics tab. The initial maximum is `0.5c`.
-- In **Display**, choose **Procedural stars** or **Solid color** for the skybox. The star field is generated from ray direction in the skybox rest frame and is used only when a ray misses every scene object. Solid color can be edited with the RGB controls; no image file is required.
-- Hold `F` to double simulation speed, including while stepping time with `,` / `.`.
-- With the editor closed, `1`–`4` select Galilean instantaneous, Galilean finite-speed, Lorentz instantaneous, and Lorentz finite-speed modes, respectively.
-- `Esc` or close the window: exit.
+### Main controls
 
-The window is resizable and the render resolution follows its dimensions. The editor is organized into **Display**, **Physics**, and **Objects** tabs; drag the handle on its right edge to resize it. The FPS counter is in the upper-right corner, and a world-axis orientation gizmo in the lower-right follows the camera. The render-scale slider controls internal resolution from 25% to 200% of the window size (default 50%), with a pixel-count cap to avoid excessive allocations. The Physics tab lets you enter any finite initial and final times (defaults `-1` and `3`), as long as final time is greater than initial time. In the Objects tab, expand an object row to edit its properties. The initial scene contains two cubes moving at `0.95c`, a superluminal sphere to demonstrate its double image in Galilean finite-speed mode, and a stationary plane. The sphere is ignored with a warning in Lorentz modes because its speed exceeds `c`. Camera movement is kinematic by default; enabling `V` also transforms rays and object velocities into the moving camera frame in supported modes.
+| Key | Action |
+| --- | --- |
+| `Esc` or `M` | Open or close the menu |
+| `W` `A` `S` `D`, `Shift` / `Ctrl` | Move, up / down |
+| Mouse | Look around |
+| Wheel | Change your top speed |
+| `Space`, `,` `.` | Play or pause, step through time |
+| `1` `2` `3` `4` | Physics mode |
+| `B` | Doppler shift |
+| `V` | See the scene from your own moving frame |
 
-The editor can add, select, remove, and edit spheres, planes, rectangles, cubes, and imported Wavefront `.obj` meshes, including geometry, velocity, rotation, scale, and color. Use the **Import Wavefront .obj** expander in the Objects tab and enter a path. Faces are triangulated; MTL materials are not imported. Mesh data is stored in a dynamically sized GPU texture (up to 64 MiB), so there is no fixed triangle-count cap. Numeric values can be typed directly beside each slider, within that slider's range, as long as they remain finite and valid for that parameter. The GPU scene supports up to 32 objects. It also exposes the invariant light speed `c` and Galilean ray speed. In Lorentz finite-speed mode the ray speed is tied to `c`; in Galilean finite-speed mode it is independently configurable; instantaneous modes ignore the ray-speed setting.
+Press `F1` in the program for the full list, or read the [user guide](docs/user-guide.md).
 
-The four physics modes share the same scene and intersection code:
+## One scene, four physics
 
-- **Galilean instantaneous** (default): a snapshot with Galilean position transforms; ray speed is ignored, so there is no retardation or superluminal image duplication.
-- **Galilean finite-speed**: Galilean position and velocity transformations; the ray has a configurable finite speed in the observer frame, so its speed relative to moving objects changes. If an object's speed exceeds the ray speed, the same object can appear twice, with one image temporally reversed.
-- **Lorentz instantaneous**: Lorentz transformations, with rays propagating instantaneously in the observer frame.
-- **Lorentz finite-speed**: the existing relativistic transformations, with finite ray speed `C`.
+Three dice and a ball fly past at 0.9 c, from left to right:
+
+![The same scene in the four physics modes](docs/images/modes.jpg)
+
+Mode 3 shows what a grid of synchronized clocks would record: everything is contracted. Mode 4 shows what a camera would photograph. Light from the far corners left earlier, so the dice look *rotated* instead of contracted, and the outline of the ball stays round. This is the Terrell–Penrose effect.
+
+[How the physics works](docs/physics.md) explains the modes, the color model, and what is simplified.
 
 ## Examples
 
-Two cubes and a sphere moving at 0.95c as seen by two different cameras. Relativistic effects such as Terrell rotation are present.
+All of them are in the **Examples** menu, and as files in [`scenes/`](scenes).
+
+| | |
+| --- | --- |
+| ![](docs/images/terrell-rotation.jpg) | **Terrell rotation.** Fast dice look turned, not squashed. Press `3` to see the contraction that the eye misses. |
+| ![](docs/images/ladder-paradox.jpg) | **Ladder in the barn.** A 7 m ladder fits in a 4 m barn, with both ends inside at once. Press `1` to see that it never fits without relativity. |
+| ![](docs/images/doppler-spheres.jpg) | **Doppler spheres.** Seven identical white balls, from receding at 0.6 c to approaching at 0.6 c. |
+| ![](docs/images/car-race.jpg) | **Car race.** The same car at rest and at 0.5, 0.8, and 0.95 c. Press `B` to add color, or `V` and drive along. |
+| ![](docs/images/relativistic-avenue.jpg) | **Relativistic avenue.** Drive down a street at rest. Hold `W`, raise your speed with the wheel, and watch it bend and turn blue. |
+| ![](docs/images/faster-than-light.jpg) | **Faster than light.** Without relativity, a ball at 2 c outruns its own light. It appears out of nowhere and splits into two images, one playing backwards. |
+
+Two older recordings, with two cubes and a sphere at 0.95 c seen by two cameras:
 
 ![](examples/cam1.gif) ![](examples/cam2.gif)
 
-A perpendicular plane coming at 0.9c before and after crossing the camera view.
+## Documentation
 
-![](examples/planebefore.jpeg) ![](examples/planeafter.jpeg)
+- [User guide](docs/user-guide.md): the menu, flying, editing, meshes, and files.
+- [How the physics works](docs/physics.md): modes, Doppler color, the sun, and known limits.
+- [Scene file format](docs/scene-format.md): write scenes by hand or generate them.
 
+## Platforms
+
+Windows, Linux, and macOS, using OpenGL. Development and testing happen on Windows; the other two are built by the release workflow but are less tested. On Linux, the file dialogs need a desktop portal, which most desktops include.
+
+## Development
+
+```sh
+cargo test
+cargo clippy --all-targets
+```
+
+| File | Contents |
+| --- | --- |
+| `src/app.rs` | Application state, input, and frame loop |
+| `src/ui.rs` | Panels, dialogs, and in-flight display |
+| `src/math.rs` | Vectors, camera, rays, and frame transformations |
+| `src/scene.rs` | Objects and their intersections, as a CPU reference for the shader |
+| `src/gpu.rs` | The shader and the data sent to it |
+| `src/spectrum.rs` | Spectral color model |
+| `src/obj.rs`, `src/bvh.rs` | Mesh import and acceleration structure |
+| `src/scene_file.rs` | Scene files and built-in examples |
+
+The intersection code exists both on the CPU, where it is tested, and in the shader. A change to one needs the same change in the other.
+
+## License
+
+[MIT](LICENSE)
