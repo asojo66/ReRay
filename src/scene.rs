@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::bvh::{self, BvhNode};
+use crate::material::Surface;
 use crate::math::{PhysicsMode, Ray, Rotation, Vec3, PI};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,13 +10,34 @@ pub const MAX_SCENE_OBJECTS: usize = 32;
 
 static NEXT_GEOMETRY_ID: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct MeshTriangle {
     pub a: Vec3,
     pub b: Vec3,
     pub c: Vec3,
     /// Material color, multiplied by the color of the whole mesh.
     pub color: Vec3,
+    /// Texture coordinates and smooth normals of each vertex. Zero if the file has none.
+    pub uv: [[f64; 2]; 3],
+    pub normals: [Vec3; 3],
+    /// Index in `MeshObject::surfaces`.
+    pub surface: u16,
+}
+
+impl MeshTriangle {
+    /// Texture coordinates without the whole repetitions that all the vertices share, which
+    /// makes them small and positive.
+    pub fn local_uv(&self) -> [[f64; 2]; 3] {
+        let offset: [f64; 2] = std::array::from_fn(|axis| {
+            self.uv
+                .iter()
+                .map(|uv| uv[axis])
+                .fold(f64::INFINITY, f64::min)
+                .floor()
+        });
+        self.uv
+            .map(|uv| std::array::from_fn(|axis| uv[axis] - offset[axis]))
+    }
 }
 
 #[derive(Clone)]
@@ -30,6 +52,11 @@ pub struct MeshObject {
     pub color: Vec3,
     pub triangles: Vec<MeshTriangle>,
     pub nodes: Vec<BvhNode>,
+    /// Materials of the file; there is always one.
+    pub surfaces: Vec<Surface>,
+    /// Largest texture coordinate once whole repetitions are taken from each triangle, or zero if
+    /// the file has none.
+    pub uv_extent: f64,
     /// Identifies the immutable geometry so the renderer uploads it only once.
     pub geometry_id: u64,
     local_z: Rotation,
@@ -77,9 +104,14 @@ impl MeshObject {
                 a: normalize(triangle.a),
                 b: normalize(triangle.b),
                 c: normalize(triangle.c),
-                color: triangle.color,
+                ..triangle
             })
             .collect();
+        let uv_extent = triangles
+            .iter()
+            .flat_map(|triangle| triangle.local_uv())
+            .flatten()
+            .fold(0.0, f64::max);
         let nodes = bvh::build(&mut triangles);
         Ok(Self {
             source,
@@ -91,6 +123,8 @@ impl MeshObject {
             color,
             triangles,
             nodes,
+            surfaces: vec![Surface::default()],
+            uv_extent,
             geometry_id: NEXT_GEOMETRY_ID.fetch_add(1, Ordering::Relaxed),
             local_z: Rotation::from_axis_angle(Vec3::default()),
             local_x: Rotation::from_axis_angle(Vec3::default()),
@@ -664,6 +698,18 @@ impl SceneObject {
         }
     }
 
+    /// Radius of a sphere around the anchor that holds the object at rest. Planes have none.
+    pub fn bounding_radius(&self) -> Option<f64> {
+        match self {
+            Self::Sphere(sphere) => Some(sphere.radius),
+            Self::Plane(_) => None,
+            Self::Rectangle(rectangle) => Some(rectangle.width.hypot(rectangle.height) / 2.0),
+            Self::Cube(cube) => Some(cube.size.norm() / 2.0),
+            // The vertices of a mesh go from -1 to 1 on its longest side.
+            Self::Mesh(mesh) => Some(mesh.scale * 3.0_f64.sqrt()),
+        }
+    }
+
     pub fn center_at_time(&self, mode: PhysicsMode, light_speed: f64, time: f64) -> Option<Vec3> {
         if matches!(self, Self::Plane(_)) || !self.is_valid_for_mode(mode, light_speed) {
             return None;
@@ -819,6 +865,7 @@ mod tests {
                 b: Vec3::new(1.0, -1.0, 0.0),
                 c: Vec3::new(0.0, 1.0, 0.0),
                 color: Vec3::new(1.0, 1.0, 1.0),
+                ..Default::default()
             }],
             Vec3::new(1.0, 0.0, 0.0),
         )
@@ -838,6 +885,7 @@ mod tests {
                     b: Vec3::new(x + 0.5, 0.0, 0.0),
                     c: Vec3::new(x, 0.5, 0.0),
                     color: Vec3::new(1.0, 1.0, 1.0),
+                    ..Default::default()
                 }
             })
             .collect();

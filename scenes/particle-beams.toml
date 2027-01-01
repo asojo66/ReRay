@@ -1,0 +1,303 @@
+version = 1
+title = "Riding a particle beam"
+description = "Two beams of identical balls meet head-on, each at 0.8 c, and the camera rides one of them. The blue balls next to you look round and still. The red ones come at 0.976 c and not at 1.6 c, which is how velocities add up in relativity. Then the camera looks back. Press C and then V to see it from the ground, or 2 for the Galilean answer."
+
+[camera]
+position = [-16.0, 0.0, 1.6]
+azimuth = 0.0
+elevation = -3.0
+fov = 100.0
+
+[[camera.path]]
+time = 0.0
+position = [-16.0, 0.0, 1.6]
+azimuth = 0.0
+elevation = -5.0
+
+[[camera.path]]
+time = 6.0
+position = [-1.6, 0.0, 1.6]
+azimuth = 0.0
+elevation = -5.0
+
+[[camera.path]]
+time = 7.0
+position = [0.8, 0.0, 1.6]
+azimuth = 90.0
+elevation = -5.0
+
+[[camera.path]]
+time = 8.0
+position = [3.2, 0.0, 1.6]
+azimuth = 180.0
+elevation = -5.0
+
+[[camera.path]]
+time = 10.0
+position = [8.0, 0.0, 1.6]
+azimuth = 180.0
+elevation = -5.0
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+camera_velocity = true
+
+[time]
+start = 0.0
+end = 10.0
+current = 0.0
+speed = 0.6
+playing = true
+
+[light]
+doppler = "off"
+sun_azimuth = 150.0
+sun_elevation = 45.0
+ambient = 0.2
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [0.45, 0.45, 0.5]
+
+[[objects]]
+name = "Blue 1 left"
+shape = "sphere"
+position = [-17.44, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 1 right"
+shape = "sphere"
+position = [-17.44, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 2 left"
+shape = "sphere"
+position = [-16.12, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 2 right"
+shape = "sphere"
+position = [-16.12, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 3 left"
+shape = "sphere"
+position = [-14.8, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 3 right"
+shape = "sphere"
+position = [-14.8, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 4 left"
+shape = "sphere"
+position = [-13.48, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 4 right"
+shape = "sphere"
+position = [-13.48, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 5 left"
+shape = "sphere"
+position = [-12.16, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 5 right"
+shape = "sphere"
+position = [-12.16, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 6 left"
+shape = "sphere"
+position = [-10.84, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 6 right"
+shape = "sphere"
+position = [-10.84, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 7 left"
+shape = "sphere"
+position = [-9.52, 1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Blue 7 right"
+shape = "sphere"
+position = [-9.52, -1.1, 1.0]
+velocity = [0.8, 0.0, 0.0]
+radius = 0.4
+color = [0.25, 0.5, 1.0]
+
+[[objects]]
+name = "Red 1"
+shape = "sphere"
+position = [5.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 2"
+shape = "sphere"
+position = [6.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 3"
+shape = "sphere"
+position = [7.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 4"
+shape = "sphere"
+position = [8.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 5"
+shape = "sphere"
+position = [9.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 6"
+shape = "sphere"
+position = [10.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 7"
+shape = "sphere"
+position = [11.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 8"
+shape = "sphere"
+position = [12.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 9"
+shape = "sphere"
+position = [13.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 10"
+shape = "sphere"
+position = [14.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 11"
+shape = "sphere"
+position = [15.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 12"
+shape = "sphere"
+position = [16.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 13"
+shape = "sphere"
+position = [17.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 14"
+shape = "sphere"
+position = [18.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 15"
+shape = "sphere"
+position = [19.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]
+
+[[objects]]
+name = "Red 16"
+shape = "sphere"
+position = [20.0, 0.0, 0.6]
+velocity = [-0.8, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.3, 0.25]

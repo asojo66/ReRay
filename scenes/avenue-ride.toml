@@ -1,0 +1,381 @@
+version = 1
+title = "Ride to 0.95 c"
+description = "The camera speeds up along a colonnade and brakes at the gate. As it speeds up, the columns ahead shrink towards the center and turn blue, and the ones it has already passed come back into view at the sides, turning yellow and red. Press V to see the same ride without the effects of your own velocity, and C to take the controls."
+
+[camera]
+position = [-3.0, 0.0, 1.7]
+azimuth = 0.0
+elevation = 2.0
+fov = 100.0
+
+[[camera.path]]
+time = 0.0
+position = [-3.0, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 1.0
+position = [-2.467, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 2.0
+position = [-1.036, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 3.0
+position = [0.981, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 4.0
+position = [3.342, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 5.0
+position = [5.904, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 6.0
+position = [8.59, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 7.0
+position = [11.356, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 8.0
+position = [14.174, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 9.0
+position = [16.993, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 10.0
+position = [19.759, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 11.0
+position = [22.444, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 12.0
+position = [25.007, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 13.0
+position = [27.368, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 14.0
+position = [29.385, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 15.0
+position = [30.816, 0.0, 1.7]
+elevation = 2.0
+
+[[camera.path]]
+time = 16.0
+position = [31.349, 0.0, 1.7]
+elevation = 2.0
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+camera_velocity = true
+
+[time]
+start = 0.0
+end = 17.5
+current = 0.0
+speed = 1.0
+playing = true
+
+[light]
+doppler = "color"
+sun_azimuth = 150.0
+sun_elevation = 40.0
+ambient = 0.25
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [0.55, 0.55, 0.52]
+texture = "builtin:tiles"
+texture_size = 3.0
+
+[[objects]]
+name = "Column 1 left"
+shape = "cube"
+position = [1.0, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 1 right"
+shape = "cube"
+position = [1.0, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 2 left"
+shape = "cube"
+position = [3.527, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 2 right"
+shape = "cube"
+position = [3.527, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 3 left"
+shape = "cube"
+position = [6.054, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 3 right"
+shape = "cube"
+position = [6.054, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 4 left"
+shape = "cube"
+position = [8.581, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 4 right"
+shape = "cube"
+position = [8.581, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 5 left"
+shape = "cube"
+position = [11.107, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 5 right"
+shape = "cube"
+position = [11.107, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 6 left"
+shape = "cube"
+position = [13.634, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 6 right"
+shape = "cube"
+position = [13.634, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 7 left"
+shape = "cube"
+position = [16.161, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 7 right"
+shape = "cube"
+position = [16.161, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 8 left"
+shape = "cube"
+position = [18.688, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 8 right"
+shape = "cube"
+position = [18.688, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 9 left"
+shape = "cube"
+position = [21.215, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 9 right"
+shape = "cube"
+position = [21.215, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 10 left"
+shape = "cube"
+position = [23.742, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 10 right"
+shape = "cube"
+position = [23.742, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 11 left"
+shape = "cube"
+position = [26.268, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 11 right"
+shape = "cube"
+position = [26.268, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 12 left"
+shape = "cube"
+position = [28.795, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 12 right"
+shape = "cube"
+position = [28.795, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.8, 0.5, 0.35]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 13 left"
+shape = "cube"
+position = [31.322, 2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 13 right"
+shape = "cube"
+position = [31.322, -2.6, 1.75]
+size = [0.6, 0.6, 3.5]
+color = [0.9, 0.88, 0.8]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Gate left"
+shape = "cube"
+position = [35.349, 2.4, 2.5]
+size = [1.0, 1.6, 5.0]
+color = [0.35, 0.5, 0.85]
+texture = "builtin:bricks"
+texture_size = 2.0
+
+[[objects]]
+name = "Gate right"
+shape = "cube"
+position = [35.349, -2.4, 2.5]
+size = [1.0, 1.6, 5.0]
+color = [0.35, 0.5, 0.85]
+texture = "builtin:bricks"
+texture_size = 2.0
+
+[[objects]]
+name = "Gate top"
+shape = "cube"
+position = [35.349, 0.0, 5.4]
+size = [1.0, 6.4, 0.8]
+color = [0.35, 0.5, 0.85]
+texture = "builtin:bricks"
+texture_size = 2.0

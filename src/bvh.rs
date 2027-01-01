@@ -117,6 +117,7 @@ mod tests {
                     b: a + Vec3::new(0.05, 0.0, 0.02),
                     c: a + Vec3::new(0.0, 0.05, -0.02),
                     color: Vec3::new(1.0, 1.0, 1.0),
+                    ..Default::default()
                 }
             })
             .collect()

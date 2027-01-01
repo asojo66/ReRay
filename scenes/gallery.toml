@@ -1,0 +1,254 @@
+version = 1
+title = "Gallery walk"
+description = "A slow walk through a gallery lit only by its lamps, where a golden ball crosses at 0.6 c at the end of each round. Turn on everything in the Render tab: light bounces from the walls, the floor is polished and the lamps make soft shadows. This is where Reduce noise helps the most."
+
+[camera]
+position = [-7.0, -1.5, 1.7]
+azimuth = 10.0
+fov = 85.0
+
+[[camera.path]]
+time = 0.0
+position = [-7.0, -1.5, 1.7]
+azimuth = 8.0
+elevation = -3.0
+
+[[camera.path]]
+time = 4.0
+position = [-4.0, -1.0, 1.7]
+azimuth = 25.0
+elevation = -4.0
+
+[[camera.path]]
+time = 8.0
+position = [-0.8, -1.3, 1.7]
+azimuth = 50.0
+elevation = -6.0
+
+[[camera.path]]
+time = 11.0
+position = [1.5, -1.2, 1.7]
+azimuth = 95.0
+elevation = -5.0
+
+[[camera.path]]
+time = 15.0
+position = [4.2, -0.4, 1.7]
+azimuth = 160.0
+elevation = -5.0
+
+[[camera.path]]
+time = 19.0
+position = [5.5, 0.8, 1.8]
+azimuth = 188.0
+elevation = -5.0
+
+[[camera.path]]
+time = 22.0
+position = [5.5, 0.8, 1.8]
+azimuth = 188.0
+elevation = -5.0
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+
+[time]
+start = 0.0
+end = 22.0
+current = 0.0
+speed = 1.0
+playing = true
+
+[light]
+doppler = "color"
+sun_elevation = -90.0
+ambient = 0.0
+exposure = 0.5
+
+[[objects]]
+name = "Floor"
+shape = "rectangle"
+position = [0.0, 0.0, 0.0]
+normal = [0.0, 0.0, 1.0]
+size = [16.0, 6.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+texture_size = 3.0
+
+[[objects]]
+name = "Ceiling"
+shape = "rectangle"
+position = [0.0, 0.0, 3.6]
+normal = [0.0, 0.0, -1.0]
+size = [16.0, 6.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.95
+
+[[objects]]
+name = "Left wall"
+shape = "rectangle"
+position = [0.0, 3.0, 1.8]
+normal = [0.0, -1.0, 0.0]
+size = [16.0, 3.6]
+color = [0.75, 0.2, 0.18]
+texture = "builtin:plain"
+roughness = 0.95
+
+[[objects]]
+name = "Right wall"
+shape = "rectangle"
+position = [0.0, -3.0, 1.8]
+normal = [0.0, 1.0, 0.0]
+size = [16.0, 3.6]
+color = [0.18, 0.4, 0.65]
+texture = "builtin:plain"
+roughness = 0.95
+
+[[objects]]
+name = "Front wall"
+shape = "rectangle"
+position = [8.0, 0.0, 1.8]
+normal = [-1.0, 0.0, 0.0]
+size = [6.0, 3.6]
+color = [0.9, 0.88, 0.82]
+texture = "builtin:plain"
+roughness = 0.95
+
+[[objects]]
+name = "Back wall"
+shape = "rectangle"
+position = [-8.0, 0.0, 1.8]
+normal = [1.0, 0.0, 0.0]
+size = [6.0, 3.6]
+color = [0.9, 0.88, 0.82]
+texture = "builtin:plain"
+roughness = 0.95
+
+[[objects]]
+name = "Lamp 1"
+shape = "cube"
+position = [-5.0, 0.0, 3.5]
+size = [1.6, 0.7, 0.1]
+color = [1.0, 0.92, 0.8]
+texture = "builtin:plain"
+emission = 9.0
+
+[[objects]]
+name = "Lamp 2"
+shape = "cube"
+position = [0.0, 0.0, 3.5]
+size = [1.6, 0.7, 0.1]
+color = [1.0, 0.92, 0.8]
+texture = "builtin:plain"
+emission = 9.0
+
+[[objects]]
+name = "Lamp 3"
+shape = "cube"
+position = [5.0, 0.0, 3.5]
+size = [1.6, 0.7, 0.1]
+color = [1.0, 0.92, 0.8]
+texture = "builtin:plain"
+emission = 9.0
+
+[[objects]]
+name = "Pedestal 1"
+shape = "cube"
+position = [-3.0, 2.1, 0.45]
+size = [0.9, 0.9, 0.9]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.6
+
+[[objects]]
+name = "Pedestal 2"
+shape = "cube"
+position = [0.3, 2.1, 0.45]
+size = [0.9, 0.9, 0.9]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.6
+
+[[objects]]
+name = "Pedestal 3"
+shape = "cube"
+position = [3.6, 2.1, 0.45]
+size = [0.9, 0.9, 0.9]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.6
+
+[[objects]]
+name = "Planet"
+shape = "sphere"
+position = [-3.0, 2.1, 1.4]
+radius = 0.5
+color = [1.0, 1.0, 1.0]
+texture = "builtin:planet"
+
+[[objects]]
+name = "Mirror ball"
+shape = "sphere"
+position = [0.3, 2.1, 1.4]
+radius = 0.5
+color = [0.95, 0.95, 0.97]
+texture = "builtin:plain"
+metallic = 1.0
+roughness = 0.02
+
+[[objects]]
+name = "Model car"
+shape = "mesh"
+position = [3.6, 2.1, 1.13]
+file = "builtin:car"
+rotation_x = 90.0
+rotation_z = 35.0
+scale = 0.6
+
+[[objects]]
+name = "Steel cube"
+shape = "cube"
+position = [-2.2, -2.3, 0.5]
+rotation_z = 30.0
+size = [1.0, 1.0, 1.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:steel"
+
+[[objects]]
+name = "Rusty cube"
+shape = "cube"
+position = [3.0, -2.3, 0.4]
+rotation_z = -20.0
+size = [0.8, 0.8, 0.8]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:rust"
+
+[[objects]]
+name = "Picture frame"
+shape = "cube"
+position = [7.95, 0.0, 1.8]
+size = [0.08, 2.6, 1.8]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:wood"
+
+[[objects]]
+name = "Picture"
+shape = "cube"
+position = [7.9, 0.0, 1.8]
+size = [0.08, 2.3, 1.5]
+color = [0.3, 0.55, 0.95]
+texture = "builtin:rust"
+texture_size = 1.5
+
+[[objects]]
+name = "Golden ball"
+shape = "sphere"
+position = [-36.0, -0.2, 0.4]
+velocity = [0.6, 0.0, 0.0]
+radius = 0.4
+color = [1.0, 0.78, 0.34]
+texture = "builtin:plain"
+metallic = 1.0
+roughness = 0.15

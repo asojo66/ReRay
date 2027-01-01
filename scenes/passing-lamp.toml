@@ -1,0 +1,118 @@
+version = 1
+title = "Passing lamp"
+description = "A lamp enters a corridor through the end wall at 0.6 c. Its light is stronger and bluer ahead of it, and dim and red behind. The edge of the lit area is the first light that came in with the lamp. Turn on PBR materials, Textures and Global illumination in the Render tab: everything you see is lit by the lamp."
+
+[camera]
+position = [-4.4, -1.7, 2.2]
+azimuth = 14.0
+elevation = -6.0
+fov = 92.0
+
+[physics]
+mode = "lorentz-finite"
+
+[time]
+start = -1.2
+end = 1.6
+current = 0.2
+speed = 0.4
+
+[light]
+doppler = "color-and-beaming"
+sun_elevation = -90.0
+ambient = 0.0
+exposure = 0.0
+
+[[objects]]
+name = "Floor"
+shape = "rectangle"
+position = [3.0, 0.0, 0.0]
+normal = [0.0, 0.0, 1.0]
+size = [20.0, 5.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:tiles"
+texture_size = 2.0
+
+[[objects]]
+name = "Ceiling"
+shape = "rectangle"
+position = [3.0, 0.0, 4.0]
+normal = [0.0, 0.0, 1.0]
+size = [20.0, 5.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.9
+
+[[objects]]
+name = "Left wall"
+shape = "rectangle"
+position = [3.0, 2.5, 2.0]
+normal = [0.0, -1.0, 0.0]
+size = [20.0, 4.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:bricks"
+texture_size = 2.0
+
+[[objects]]
+name = "Right wall"
+shape = "rectangle"
+position = [3.0, -2.5, 2.0]
+normal = [0.0, 1.0, 0.0]
+size = [20.0, 4.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:bricks"
+texture_size = 2.0
+
+[[objects]]
+name = "End"
+shape = "rectangle"
+position = [13.0, 0.0, 2.0]
+normal = [-1.0, 0.0, 0.0]
+size = [5.0, 4.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.9
+
+[[objects]]
+name = "Back"
+shape = "rectangle"
+position = [-7.0, 0.0, 2.0]
+normal = [1.0, 0.0, 0.0]
+size = [5.0, 4.0]
+color = [0.95, 0.95, 0.95]
+texture = "builtin:plain"
+roughness = 0.9
+
+[[objects]]
+name = "Column 1"
+shape = "cube"
+position = [1.0, 1.5, 2.0]
+size = [0.5, 0.5, 4.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+
+[[objects]]
+name = "Column 2"
+shape = "cube"
+position = [4.0, 1.5, 2.0]
+size = [0.5, 0.5, 4.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+
+[[objects]]
+name = "Column 3"
+shape = "cube"
+position = [7.0, 1.5, 2.0]
+size = [0.5, 0.5, 4.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+
+[[objects]]
+name = "Lamp at 0.6 c"
+shape = "sphere"
+position = [-1.4, -0.3, 1.7]
+radius = 0.3
+velocity = [-0.6, 0.0, 0.0]
+color = [1.0, 0.95, 0.85]
+emission = 12.0
+texture = "builtin:plain"

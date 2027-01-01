@@ -1,10 +1,13 @@
 //! Scenes as TOML files: saving, loading, and the built-in examples. See `docs/scene-format.md`.
 
+use crate::camera_path::{direction, PathPoint};
 use crate::gpu::SkyboxMode;
+use crate::material::{Material, MAX_EMISSION};
 use crate::math::{Camera, PhysicsMode, Vec3, C};
 use crate::obj::load_obj_mesh;
 use crate::scene::{default_scene, Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
 use crate::spectrum::{DopplerMode, Sun, WHITE_TEMPERATURE};
+use crate::textures::BUILT_IN_TEXTURES;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -16,16 +19,42 @@ pub const RAY_SPEED_RANGE: RangeInclusive<f64> = 0.1..=20.0;
 pub const FOV_RANGE: RangeInclusive<f64> = 20.0..=170.0;
 pub const SUN_TEMPERATURE_RANGE: RangeInclusive<f64> = 1000.0..=20000.0;
 pub const EXPOSURE_RANGE: RangeInclusive<f64> = -10.0..=10.0;
+pub const AMBIENT_RANGE: RangeInclusive<f64> = 0.0..=1.0;
+pub const TEXTURE_SIZE_RANGE: RangeInclusive<f64> = 0.01..=1000.0;
 pub const PLAYBACK_SPEED_RANGE: RangeInclusive<f64> = 0.05..=4.0;
 
-/// Scenes shipped inside the executable.
-pub const EXAMPLES: [&str; 6] = [
-    include_str!("../scenes/terrell-rotation.toml"),
-    include_str!("../scenes/ladder-paradox.toml"),
-    include_str!("../scenes/doppler-spheres.toml"),
-    include_str!("../scenes/car-race.toml"),
-    include_str!("../scenes/relativistic-avenue.toml"),
-    include_str!("../scenes/faster-than-light.toml"),
+/// Scenes shipped inside the executable, by topic.
+pub const EXAMPLES: [(&str, &[&str]); 3] = [
+    (
+        "Relativity",
+        &[
+            include_str!("../scenes/terrell-rotation.toml"),
+            include_str!("../scenes/ladder-paradox.toml"),
+            include_str!("../scenes/doppler-spheres.toml"),
+            include_str!("../scenes/car-race.toml"),
+            include_str!("../scenes/relativistic-avenue.toml"),
+            include_str!("../scenes/faster-than-light.toml"),
+        ],
+    ),
+    (
+        "The camera moves by itself",
+        &[
+            include_str!("../scenes/avenue-ride.toml"),
+            include_str!("../scenes/planet-flyby.toml"),
+            include_str!("../scenes/particle-beams.toml"),
+            include_str!("../scenes/night-train.toml"),
+            include_str!("../scenes/gallery.toml"),
+        ],
+    ),
+    (
+        "Light and materials",
+        &[
+            include_str!("../scenes/materials.toml"),
+            include_str!("../scenes/speeding-mirror.toml"),
+            include_str!("../scenes/hall-of-mirrors.toml"),
+            include_str!("../scenes/passing-lamp.toml"),
+        ],
+    ),
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +67,12 @@ pub struct View {
     pub elevation: f64,
     /// Full horizontal field of view in degrees.
     pub fov: f64,
+    /// Point that the camera looks at all along the path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look_at: Option<[f64; 3]>,
+    /// Points that the camera goes through by itself, in order of time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<PathPoint>,
 }
 
 impl Default for View {
@@ -47,6 +82,8 @@ impl Default for View {
             azimuth: 0.0,
             elevation: 0.0,
             fov: 120.0,
+            look_at: None,
+            path: Vec::new(),
         }
     }
 }
@@ -59,19 +96,46 @@ impl View {
             azimuth: tidy(forward.y.atan2(forward.x).to_degrees()),
             elevation: tidy(forward.z.clamp(-1.0, 1.0).asin().to_degrees()),
             fov: tidy(camera.fov),
+            ..Self::default()
         }
     }
 
+    /// Changes the initial view and keeps the path.
+    pub fn start_from(&mut self, camera: &Camera) {
+        *self = Self {
+            look_at: self.look_at,
+            path: std::mem::take(&mut self.path),
+            ..Self::from_camera(camera)
+        };
+    }
+
+    /// Makes the path go through a camera at a moment, replacing the point that it may have there.
+    pub fn add_point(&mut self, time: f64, camera: &Camera) {
+        const SAME_TIME: f64 = 0.005;
+        let Self {
+            position,
+            azimuth,
+            elevation,
+            fov,
+            ..
+        } = Self::from_camera(camera);
+        self.path
+            .retain(|point| (point.time - time).abs() >= SAME_TIME);
+        let index = self.path.partition_point(|point| point.time < time);
+        let point = PathPoint {
+            time: tidy(time),
+            position,
+            azimuth,
+            elevation,
+            fov: (fov != self.fov).then_some(fov),
+        };
+        self.path.insert(index, point);
+    }
+
     pub fn camera(&self, width: usize, height: usize) -> Camera {
-        let azimuth = self.azimuth.to_radians();
-        let elevation = self.elevation.clamp(-89.0, 89.0).to_radians();
         Camera::new(
             to_vector(self.position),
-            Vec3::new(
-                elevation.cos() * azimuth.cos(),
-                elevation.cos() * azimuth.sin(),
-                elevation.sin(),
-            ),
+            direction(self.azimuth, self.elevation),
             0.0,
             self.fov,
             height.max(1),
@@ -121,6 +185,9 @@ pub struct Timeline {
     pub end: f64,
     pub current: f64,
     pub speed: f64,
+    /// Start playing when the scene is opened.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub playing: bool,
 }
 
 impl Default for Timeline {
@@ -130,6 +197,7 @@ impl Default for Timeline {
             end: 3.0,
             current: -1.0,
             speed: 1.0,
+            playing: false,
         }
     }
 }
@@ -138,8 +206,10 @@ impl Default for Timeline {
 #[serde(default, deny_unknown_fields)]
 pub struct Light {
     pub doppler: DopplerMode,
-    /// Exposure in stops, used with beaming.
+    /// Exposure in stops, used with beaming and with sunlight.
     pub exposure: f64,
+    /// Light that reaches every surface from all sides, relative to the sun.
+    pub ambient: f64,
     pub sun_temperature: f64,
     pub sun_azimuth: f64,
     pub sun_elevation: f64,
@@ -150,6 +220,7 @@ impl Default for Light {
         Self {
             doppler: DopplerMode::Off,
             exposure: 0.0,
+            ambient: 0.12,
             sun_temperature: WHITE_TEMPERATURE,
             // Behind the initial camera, so the visible faces are the lit ones.
             sun_azimuth: 180.0,
@@ -185,6 +256,17 @@ impl Default for Sky {
 pub struct NamedObject {
     pub name: String,
     pub object: SceneObject,
+    pub material: Material,
+}
+
+impl NamedObject {
+    pub fn new(name: &str, object: SceneObject) -> Self {
+        Self {
+            name: name.to_owned(),
+            object,
+            material: Material::default(),
+        }
+    }
 }
 
 /// Everything stored in a scene file.
@@ -216,10 +298,7 @@ impl Default for Scene {
             objects: default_scene(C)
                 .into_iter()
                 .zip(names)
-                .map(|(object, name)| NamedObject {
-                    name: name.to_owned(),
-                    object,
-                })
+                .map(|(object, name)| NamedObject::new(name, object))
                 .collect(),
         }
     }
@@ -286,6 +365,18 @@ struct ObjectEntry {
     scale: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metallic: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roughness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emission: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texture: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    normal_map: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texture_size: Option<f64>,
 }
 
 fn default_color() -> [f64; 3] {
@@ -336,11 +427,15 @@ impl Scene {
                 } else {
                     entry.name.clone()
                 };
+                let material = entry.material(directory);
                 entry
                     .into_object(light_speed, directory)
-                    .map(|object| NamedObject {
-                        name: label.clone(),
-                        object,
+                    .and_then(|object| {
+                        Ok(NamedObject {
+                            name: label.clone(),
+                            object,
+                            material: material?,
+                        })
                     })
                     .map_err(|error| format!("{label}: {error}"))
             })
@@ -378,19 +473,20 @@ impl Scene {
     }
 }
 
+fn within(name: &str, value: f64, range: RangeInclusive<f64>) -> Result<(), String> {
+    if range.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} must be between {} and {}",
+            range.start(),
+            range.end()
+        ))
+    }
+}
+
 impl Document {
     fn validate(&self) -> Result<(), String> {
-        let within = |name: &str, value: f64, range: RangeInclusive<f64>| {
-            if range.contains(&value) {
-                Ok(())
-            } else {
-                Err(format!(
-                    "{name} must be between {} and {}",
-                    range.start(),
-                    range.end()
-                ))
-            }
-        };
         within("light_speed", self.physics.light_speed, LIGHT_SPEED_RANGE)?;
         within("ray_speed", self.physics.ray_speed, RAY_SPEED_RANGE)?;
         within("fov", self.camera.fov, FOV_RANGE)?;
@@ -400,6 +496,7 @@ impl Document {
             SUN_TEMPERATURE_RANGE,
         )?;
         within("exposure", self.light.exposure, EXPOSURE_RANGE)?;
+        within("ambient", self.light.ambient, AMBIENT_RANGE)?;
         within("time speed", self.time.speed, PLAYBACK_SPEED_RANGE)?;
         let numbers = [
             self.time.start,
@@ -413,10 +510,28 @@ impl Document {
         if !numbers
             .iter()
             .chain(&self.camera.position)
+            .chain(self.camera.look_at.iter().flatten())
             .chain(&self.sky.color)
             .all(|value| value.is_finite())
         {
             return Err("All numbers must be finite".to_owned());
+        }
+        for (index, point) in self.camera.path.iter().enumerate() {
+            let label = format!("Camera path, point {}", index + 1);
+            if let Some(fov) = point.fov {
+                within(&format!("{label}: fov"), fov, FOV_RANGE)?;
+            }
+            let numbers = [point.time, point.azimuth, point.elevation];
+            if !numbers
+                .iter()
+                .chain(&point.position)
+                .all(|value| value.is_finite())
+            {
+                return Err(format!("{label}: all numbers must be finite"));
+            }
+            if index > 0 && point.time <= self.camera.path[index - 1].time {
+                return Err(format!("{label}: it must be later than the previous one"));
+            }
         }
         if self.time.end <= self.time.start {
             return Err("The end time must be later than the start time".to_owned());
@@ -431,6 +546,39 @@ impl Document {
 }
 
 impl ObjectEntry {
+    fn material(&self, directory: &Path) -> Result<Material, String> {
+        for (name, value, range) in [
+            ("metallic", self.metallic, 0.0..=1.0),
+            ("roughness", self.roughness, 0.0..=1.0),
+            ("emission", self.emission, 0.0..=MAX_EMISSION),
+            ("texture_size", self.texture_size, TEXTURE_SIZE_RANGE),
+        ] {
+            if let Some(value) = value {
+                within(name, value, range)?;
+            }
+        }
+        let image = |file: &Option<String>| {
+            let Some(file) = file else {
+                return Ok(None);
+            };
+            match file.strip_prefix(crate::obj::BUILT_IN_PREFIX) {
+                None => Ok(Some(directory.join(file).to_string_lossy().into_owned())),
+                Some(name) if BUILT_IN_TEXTURES.iter().any(|(known, _)| *known == name) => {
+                    Ok(Some(file.clone()))
+                }
+                Some(name) => Err(format!("There is no built-in texture called {name}")),
+            }
+        };
+        Ok(Material {
+            metallic: self.metallic,
+            roughness: self.roughness,
+            emission: self.emission,
+            texture: image(&self.texture)?,
+            normal_map: image(&self.normal_map)?,
+            texture_size: self.texture_size.unwrap_or(1.0),
+        })
+    }
+
     fn into_object(self, light_speed: f64, directory: &Path) -> Result<SceneObject, String> {
         self.check_fields()?;
         let position = to_vector(self.position);
@@ -556,6 +704,20 @@ impl ObjectEntry {
             pivot: None,
             scale: None,
             file: None,
+            metallic: named.material.metallic.map(tidy),
+            roughness: named.material.roughness.map(tidy),
+            emission: named.material.emission.map(tidy),
+            texture: named
+                .material
+                .texture
+                .as_deref()
+                .map(|file| relative_file(file, directory)),
+            normal_map: named
+                .material
+                .normal_map
+                .as_deref()
+                .map(|file| relative_file(file, directory)),
+            texture_size: Some(tidy(named.material.texture_size)).filter(|size| *size != 1.0),
         };
         match object {
             SceneObject::Sphere(sphere) => {
@@ -593,7 +755,7 @@ impl ObjectEntry {
     }
 }
 
-/// Path of a mesh as written in a scene: relative to it when possible, with forward slashes.
+/// Path of a mesh or image as written in a scene: relative to it when possible, with forward slashes.
 fn relative_file(source: &str, directory: &Path) -> String {
     let absolute = |path: &Path| std::path::absolute(path).unwrap_or(PathBuf::from(path));
     absolute(Path::new(source))
@@ -626,7 +788,8 @@ pub fn to_vector([x, y, z]: [f64; 3]) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scene, EXAMPLES};
+    use super::{Scene, View, EXAMPLES};
+    use crate::camera_path::top_speed;
     use crate::math::PhysicsMode;
     use crate::scene::SceneObject;
     use std::path::Path;
@@ -649,13 +812,64 @@ mod tests {
 
     #[test]
     fn examples_are_valid_and_survive_saving() {
-        for text in EXAMPLES {
+        for text in EXAMPLES.iter().flat_map(|(_, texts)| *texts) {
             let scene = Scene::parse(text, Path::new("")).unwrap();
             assert!(!scene.title.is_empty() && !scene.description.is_empty());
             assert!(!scene.objects.is_empty());
             let (first, second) = round_trip(&scene);
             assert_eq!(first, second, "{}", scene.title);
         }
+    }
+
+    #[test]
+    fn example_paths_are_possible_and_cover_their_timeline() {
+        let scenes = EXAMPLES
+            .iter()
+            .flat_map(|(_, texts)| *texts)
+            .map(|text| Scene::parse(text, Path::new("")).unwrap())
+            .filter(|scene| !scene.camera.path.is_empty());
+        let mut count = 0;
+        for scene in scenes {
+            let (path, title) = (&scene.camera.path, &scene.title);
+            assert!(scene.time.playing, "{title} does not start to play");
+            assert_eq!(path[0].time, scene.time.start, "{title}");
+            assert!(path[path.len() - 1].time <= scene.time.end, "{title}");
+            let speed = top_speed(&scene.camera, &scene.physics);
+            assert!(speed < 0.97 * scene.physics.light_speed, "{title}: {speed}");
+            count += 1;
+        }
+        assert!(count >= 5);
+    }
+
+    #[test]
+    fn camera_paths_survive_saving_and_editing() {
+        let text = "version = 1\n[camera]\nlook_at = [1, 2, 3]\n\
+                    [[camera.path]]\ntime = 0\nposition = [0, 0, 1]\n\
+                    [[camera.path]]\ntime = 2\nposition = [4, 0, 1]\nazimuth = 90\nfov = 60\n\
+                    [time]\nplaying = true\n";
+        let mut scene = Scene::parse(text, Path::new("")).unwrap();
+        let (first, second) = round_trip(&scene);
+        assert_eq!(first, second);
+        let loaded = Scene::parse(&first, Path::new("")).unwrap();
+        assert_eq!(loaded.camera, scene.camera);
+        assert!(loaded.time.playing);
+
+        let camera = View {
+            position: [1.0, 5.0, 2.0],
+            fov: 80.0,
+            ..View::default()
+        }
+        .camera(160, 90);
+        scene.camera.start_from(&camera);
+        assert_eq!(scene.camera.position, [1.0, 5.0, 2.0]);
+        assert_eq!(scene.camera.path, loaded.camera.path);
+        // A new point goes in its place, and one at the same time replaces the old one.
+        scene.camera.add_point(1.0, &camera);
+        scene.camera.add_point(2.0, &camera);
+        let times: Vec<f64> = scene.camera.path.iter().map(|point| point.time).collect();
+        assert_eq!(times, [0.0, 1.0, 2.0]);
+        assert_eq!(scene.camera.path[2].position, [1.0, 5.0, 2.0]);
+        assert_eq!(scene.camera.path[2].fov, None);
     }
 
     #[test]
@@ -716,10 +930,55 @@ mod tests {
             (object("shape = \"sphere\"\nradius = -1"), "positive"),
             (object("shape = \"plane\"\nnormal = [0, 0, 0]"), "normal"),
             (object("shape = \"mesh\""), "file"),
+            (object("shape = \"cube\"\nroughness = 2"), "roughness"),
+            (object("shape = \"cube\"\nemission = -1"), "emission"),
+            (
+                object("shape = \"cube\"\ntexture = \"builtin:x\""),
+                "texture",
+            ),
+            ("version = 1\n[light]\nambient = 3".to_owned(), "ambient"),
+            (
+                "version = 1\n[camera]\npath = [{ time = 1, position = [0, 0, 0] }, \
+                 { time = 1, position = [1, 0, 0] }]"
+                    .to_owned(),
+                "point 2: it must be later",
+            ),
         ] {
             let error = Scene::parse(&text, Path::new("")).err().unwrap();
             assert!(error.contains(reason), "{error}");
         }
+    }
+
+    #[test]
+    fn materials_survive_saving_and_their_images_are_relative_to_the_scene() {
+        let directory = std::env::temp_dir().join("reray-materials");
+        let scene = Scene::parse(
+            "version = 1\n[[objects]]\nshape = \"cube\"\nposition = [0, 0, 0]\nmetallic = 1.0\n\
+             roughness = 0.25\nemission = 2.0\ntexture = \"images/wall.png\"\n\
+             normal_map = \"builtin:bricks\"\ntexture_size = 0.5\n",
+            &directory,
+        )
+        .unwrap();
+        let material = &scene.objects[0].material;
+        assert_eq!(material.metallic, Some(1.0));
+        assert_eq!(material.texture_size, 0.5);
+        assert!(std::path::Path::new(material.texture.as_ref().unwrap()).is_absolute());
+        let text = scene.to_text(&directory).unwrap();
+        for line in [
+            "metallic = 1.0",
+            "roughness = 0.25",
+            "emission = 2.0",
+            "texture = \"images/wall.png\"",
+            "normal_map = \"builtin:bricks\"",
+            "texture_size = 0.5",
+        ] {
+            assert!(text.contains(line), "{line} is missing in {text}");
+        }
+        // Objects without a material do not fill the file with defaults.
+        assert!(!Scene::default()
+            .to_text(&directory)
+            .unwrap()
+            .contains("metallic"));
     }
 
     #[test]

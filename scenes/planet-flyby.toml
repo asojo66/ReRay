@@ -1,0 +1,53 @@
+version = 1
+title = "Planet flyby"
+description = "A flight past a planet and its moon at 0.9 c, always looking at the planet. Its outline is always round, although lengths are contracted. Aberration makes it look small while you approach and huge while you leave, and gathers the stars ahead. Press B for the colors of the Doppler shift. Turn on Textures, PBR materials and Shadows in the Render tab for the best view."
+
+[camera]
+position = [-28.0, -12.0, 4.0]
+fov = 75.0
+look_at = [0.0, 0.0, 0.0]
+
+[[camera.path]]
+time = 0.0
+position = [-28.0, -12.0, 4.0]
+
+[[camera.path]]
+time = 20.74
+position = [28.0, -12.0, 2.0]
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+camera_velocity = true
+
+[time]
+start = 0.0
+end = 20.74
+current = 0.0
+speed = 1.5
+playing = true
+
+[light]
+doppler = "off"
+sun_azimuth = -125.0
+sun_elevation = 12.0
+ambient = 0.03
+
+[[objects]]
+name = "Planet"
+shape = "sphere"
+position = [0.0, 0.0, 0.0]
+radius = 5.0
+color = [1.0, 1.0, 1.0]
+texture = "builtin:planet"
+rotation_x = 20.0
+
+[[objects]]
+name = "Moon"
+shape = "sphere"
+position = [6.5, -4.5, 1.5]
+radius = 0.9
+color = [0.75, 0.73, 0.7]
+texture = "builtin:asphalt"
+texture_size = 0.5
+roughness = 0.95

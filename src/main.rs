@@ -1,11 +1,15 @@
+mod advanced;
 mod app;
 mod bvh;
+mod camera_path;
 mod gpu;
+mod material;
 mod math;
 mod obj;
 mod scene;
 mod scene_file;
 mod spectrum;
+mod textures;
 mod ui;
 
 use app::App;

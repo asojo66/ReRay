@@ -1,0 +1,128 @@
+version = 1
+title = "Speeding mirror"
+description = "Two mirrors face the same posts, which are behind you: the left one is at rest and the right one comes towards you at 0.5 c. Light leaves a moving mirror at a different angle than it arrives, so the same posts look smaller and farther away in it. Turn on Reflections in the Render tab, and press B to see its blueshift."
+
+[camera]
+position = [-3.5, 0.0, 1.7]
+azimuth = 0.0
+elevation = -3.0
+fov = 88.0
+
+[physics]
+mode = "lorentz-finite"
+
+[time]
+start = -1.6
+end = 0.6
+current = 0.0
+speed = 0.4
+
+[light]
+sun_azimuth = 150.0
+sun_elevation = 38.0
+ambient = 0.2
+
+[[objects]]
+name = "Ground"
+shape = "plane"
+position = [0.0, 0.0, 0.0]
+color = [1.0, 1.0, 1.0]
+roughness = 0.9
+texture = "builtin:marble"
+texture_size = 6.0
+
+[[objects]]
+name = "Mirror at rest"
+shape = "rectangle"
+position = [4.0, 2.6, 1.75]
+normal = [-1.0, 0.0, 0.0]
+size = [4.5, 3.0]
+color = [0.95, 0.95, 0.95]
+metallic = 1.0
+roughness = 0.0
+texture = "builtin:plain"
+
+[[objects]]
+name = "Mirror at 0.5 c"
+shape = "rectangle"
+position = [0.25, -2.6, 1.75]
+normal = [-1.0, 0.0, 0.0]
+size = [4.5, 3.0]
+velocity = [-0.5, 0.0, 0.0]
+color = [0.95, 0.95, 0.95]
+metallic = 1.0
+roughness = 0.0
+texture = "builtin:plain"
+
+[[objects]]
+name = "Frame at rest"
+shape = "cube"
+position = [4.1, 2.6, 1.75]
+size = [0.15, 5.0, 3.5]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:wood"
+texture_size = 2.0
+
+[[objects]]
+name = "Frame at 0.5 c"
+shape = "cube"
+position = [0.34, -2.6, 1.75]
+size = [0.15, 5.0, 3.5]
+velocity = [-0.5, 0.0, 0.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:wood"
+texture_size = 2.0
+
+[[objects]]
+name = "Red post, left"
+shape = "cube"
+position = [-5.5, 1.4, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.9, 0.15, 0.1]
+roughness = 0.6
+texture = "builtin:plain"
+
+[[objects]]
+name = "Yellow post, left"
+shape = "cube"
+position = [-5.5, 3.6, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.95, 0.85, 0.15]
+roughness = 0.6
+texture = "builtin:plain"
+
+[[objects]]
+name = "Blue post, left"
+shape = "cube"
+position = [-5.5, 5.8, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.15, 0.4, 0.95]
+roughness = 0.6
+texture = "builtin:plain"
+
+[[objects]]
+name = "Red post, right"
+shape = "cube"
+position = [-5.5, -1.4, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.9, 0.15, 0.1]
+roughness = 0.6
+texture = "builtin:plain"
+
+[[objects]]
+name = "Yellow post, right"
+shape = "cube"
+position = [-5.5, -3.6, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.95, 0.85, 0.15]
+roughness = 0.6
+texture = "builtin:plain"
+
+[[objects]]
+name = "Blue post, right"
+shape = "cube"
+position = [-5.5, -5.8, 1.2]
+size = [0.5, 0.5, 2.4]
+color = [0.15, 0.4, 0.95]
+roughness = 0.6
+texture = "builtin:plain"

@@ -1,0 +1,92 @@
+version = 1
+title = "Hall of mirrors"
+description = "A lit ball crosses a hall between two parallel mirrors at 0.5 c. Each reflection has bounced once more than the previous one, so it shows the ball earlier: the line of reflections bends backwards. Turn on PBR materials and Reflections in the Render tab, with 8 light bounces, and compare it with Galilean instantaneous (1)."
+
+[camera]
+position = [0.5, -1.4, 1.8]
+azimuth = 82.0
+elevation = -4.0
+fov = 100.0
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+
+[time]
+start = -3.0
+end = 6.0
+current = -3.0
+speed = 0.8
+playing = true
+
+[light]
+doppler = "off"
+sun_azimuth = 200.0
+sun_elevation = 50.0
+ambient = 0.3
+
+[[objects]]
+name = "Floor"
+shape = "rectangle"
+position = [0.0, 0.0, 0.0]
+normal = [0.0, 0.0, 1.0]
+size = [16.0, 4.0]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:wood"
+texture_size = 2.0
+
+[[objects]]
+name = "Left mirror"
+shape = "rectangle"
+position = [0.0, 2.0, 1.5]
+normal = [0.0, -1.0, 0.0]
+size = [16.0, 3.0]
+color = [0.93, 0.96, 0.95]
+texture = "builtin:plain"
+metallic = 1.0
+roughness = 0.0
+
+[[objects]]
+name = "Right mirror"
+shape = "rectangle"
+position = [0.0, -2.0, 1.5]
+normal = [0.0, 1.0, 0.0]
+size = [16.0, 3.0]
+color = [0.93, 0.96, 0.95]
+texture = "builtin:plain"
+metallic = 1.0
+roughness = 0.0
+
+[[objects]]
+name = "Ball"
+shape = "sphere"
+position = [-2.0, 0.3, 1.3]
+velocity = [0.5, 0.0, 0.0]
+radius = 0.35
+color = [1.0, 0.55, 0.2]
+texture = "builtin:plain"
+emission = 1.2
+
+[[objects]]
+name = "Lintel 1"
+shape = "cube"
+position = [-4.0, 0.0, 3.05]
+size = [0.25, 4.0, 0.12]
+color = [0.25, 0.45, 0.8]
+texture = "builtin:plain"
+
+[[objects]]
+name = "Lintel 2"
+shape = "cube"
+position = [0.0, 0.0, 3.05]
+size = [0.25, 4.0, 0.12]
+color = [0.25, 0.45, 0.8]
+texture = "builtin:plain"
+
+[[objects]]
+name = "Lintel 3"
+shape = "cube"
+position = [4.0, 0.0, 3.05]
+size = [0.25, 4.0, 0.12]
+color = [0.25, 0.45, 0.8]
+texture = "builtin:plain"

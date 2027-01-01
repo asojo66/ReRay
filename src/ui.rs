@@ -1,14 +1,19 @@
 //! Editor panels, heads-up display, and dialogs.
 
-use crate::app::{upright, Action, App, Tab};
+use crate::advanced::{Features, BOUNCES_RANGE, SAMPLES_RANGE};
+use crate::app::{upright, Action, App, Pick, Tab};
+use crate::camera_path::top_speed;
 use crate::gpu::SkyboxMode;
+use crate::material::{Material, Surface, MAX_EMISSION};
 use crate::math::{PhysicsMode, Vec3};
+use crate::obj::BUILT_IN_PREFIX;
 use crate::scene::{Cube, Plane, Rectangle, SceneObject, Sphere, MAX_SCENE_OBJECTS};
 use crate::scene_file::{
-    Scene, View, EXAMPLES, EXPOSURE_RANGE, FOV_RANGE, LIGHT_SPEED_RANGE, PLAYBACK_SPEED_RANGE,
-    RAY_SPEED_RANGE, SUN_TEMPERATURE_RANGE,
+    NamedObject, Scene, AMBIENT_RANGE, EXAMPLES, EXPOSURE_RANGE, FOV_RANGE, LIGHT_SPEED_RANGE,
+    PLAYBACK_SPEED_RANGE, RAY_SPEED_RANGE, SUN_TEMPERATURE_RANGE, TEXTURE_SIZE_RANGE,
 };
 use crate::spectrum::{sunlight_color, DopplerMode};
+use crate::textures::BUILT_IN_TEXTURES;
 use egui_macroquad::egui::{
     self, Align, Align2, Color32, Context, CornerRadius, DragValue, FontId, Frame, Grid, Key,
     Layout, Margin, Response, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
@@ -53,7 +58,7 @@ const MODES: [(PhysicsMode, &str, &str); 4] = [
     ),
 ];
 
-const SHORTCUTS: [(&str, &str); 17] = [
+const SHORTCUTS: [(&str, &str); 18] = [
     ("Esc / M", "Open or close the menu"),
     ("W A S D", "Move"),
     ("Shift / Ctrl", "Move up / down"),
@@ -69,11 +74,15 @@ const SHORTCUTS: [(&str, &str); 17] = [
     ("1 - 4", "Physics mode"),
     ("B", "Doppler shift: off, color, color + beaming"),
     ("V", "Include the camera's own velocity"),
+    ("C", "Follow the camera path of the scene, or leave it"),
     ("T", "Keep objects centered in spite of light delay"),
     ("Ctrl+O", "Open a scene or mesh (menu open)"),
     ("Ctrl+S", "Save the scene (menu open)"),
     ("F1 / H", "Show or hide this list"),
-    ("Drag and drop", "Open a .toml scene or add an .obj mesh"),
+    (
+        "Drag and drop",
+        "Open a .toml scene, add an .obj mesh, or put an image on the selected object",
+    ),
 ];
 
 pub fn apply_theme(context: &Context) {
@@ -140,12 +149,13 @@ fn editor(context: &Context, app: &mut App) {
         .show(context, |ui| {
             file_bar(ui, app);
             ui.add_space(2.0);
-            ui.columns(4, |columns| {
+            ui.columns(5, |columns| {
                 for (ui, (tab, name)) in columns.iter_mut().zip([
                     (Tab::Scene, "Scene"),
                     (Tab::Physics, "Physics"),
                     (Tab::Light, "Light"),
                     (Tab::View, "View"),
+                    (Tab::Render, "Render"),
                 ]) {
                     ui.vertical_centered_justified(|ui| {
                         ui.selectable_value(&mut app.tab, tab, name);
@@ -160,6 +170,7 @@ fn editor(context: &Context, app: &mut App) {
                     Tab::Physics => physics_tab(ui, app),
                     Tab::Light => light_tab(ui, app),
                     Tab::View => view_tab(ui, app),
+                    Tab::Render => render_tab(ui, app),
                 });
         });
 }
@@ -173,7 +184,7 @@ fn file_bar(ui: &mut Ui, app: &mut App) {
                 ui.close_menu();
             }
             if ui.button("Open...    Ctrl+O").clicked() {
-                app.pick_file(false);
+                app.pick_file(Pick::Open);
                 ui.close_menu();
             }
             if ui.button("Save    Ctrl+S").clicked() {
@@ -181,7 +192,7 @@ fn file_bar(ui: &mut Ui, app: &mut App) {
                 ui.close_menu();
             }
             if ui.button("Save as...").clicked() {
-                app.pick_file(true);
+                app.pick_file(Pick::SaveAs);
                 ui.close_menu();
             }
             ui.separator();
@@ -196,18 +207,22 @@ fn file_bar(ui: &mut Ui, app: &mut App) {
                 app.request(Action::Replace(Box::default(), None));
                 ui.close_menu();
             }
-            for text in EXAMPLES {
-                // Titles come first in the files, so there is no need to parse whole scenes here.
-                let title = text
-                    .lines()
-                    .find_map(|line| line.strip_prefix("title = \"")?.strip_suffix('"'))
-                    .unwrap_or("Example");
-                if ui.button(title).clicked() {
-                    match Scene::parse(text, Path::new("")) {
-                        Ok(scene) => app.request(Action::Replace(Box::new(scene), None)),
-                        Err(error) => app.notify(error, true),
+            for (topic, texts) in EXAMPLES {
+                ui.separator();
+                ui.label(RichText::new(topic).color(MUTED).small());
+                for text in texts {
+                    // Titles come first in the files, so there is no need to parse them whole.
+                    let title = text
+                        .lines()
+                        .find_map(|line| line.strip_prefix("title = \"")?.strip_suffix('"'))
+                        .unwrap_or("Example");
+                    if ui.button(title).clicked() {
+                        match Scene::parse(text, Path::new("")) {
+                            Ok(scene) => app.request(Action::Replace(Box::new(scene), None)),
+                            Err(error) => app.notify(error, true),
+                        }
+                        ui.close_menu();
                     }
-                    ui.close_menu();
                 }
             }
         });
@@ -303,11 +318,11 @@ fn add_menu(ui: &mut Ui, app: &mut App) {
         }
     }
     if ui.button("Mesh from .obj file...").clicked() {
-        app.pick_file(false);
+        app.pick_file(Pick::Open);
         ui.close_menu();
     }
     if let Some((name, object)) = added {
-        app.add_object(name, object);
+        app.add_object(NamedObject::new(name, object));
         ui.close_menu();
     }
 }
@@ -455,15 +470,192 @@ fn object_editor(ui: &mut Ui, app: &mut App, index: usize) {
         );
     }
 
+    material_editor(ui, app, index);
+
     if duplicate {
         let mut copy = app.scene.objects[index].clone();
         copy.name += " copy";
-        app.add_object(&copy.name, copy.object);
+        app.add_object(copy);
     }
     if delete {
         app.scene.objects.remove(index);
         app.selected = None;
     }
+}
+
+/// What the optional rendering features do with an object.
+fn material_editor(ui: &mut Ui, app: &mut App, index: usize) {
+    let features = app.rendering.features;
+    let mut pick = None;
+    let NamedObject {
+        object, material, ..
+    } = &mut app.scene.objects[index];
+    let from_file = matches!(object, SceneObject::Mesh(_));
+    heading(ui, "Material");
+    Grid::new(("material", index))
+        .num_columns(2)
+        .min_col_width(LABEL_WIDTH)
+        .show(ui, |ui| {
+            // What is shown for the values that are not set.
+            let defaults = material.apply(&Surface::default());
+            for (label, hint, value, default, maximum) in [
+                (
+                    "Metallic",
+                    "0 for paint, plastic or stone, 1 for metal",
+                    &mut material.metallic,
+                    defaults.metallic,
+                    1.0,
+                ),
+                (
+                    "Roughness",
+                    "0 is a mirror, 1 is chalk",
+                    &mut material.roughness,
+                    defaults.roughness,
+                    1.0,
+                ),
+                (
+                    "Own light",
+                    "1 is as bright as white paper in the sun",
+                    &mut material.emission,
+                    defaults.emission,
+                    MAX_EMISSION,
+                ),
+            ] {
+                row(ui, label, hint, |ui| {
+                    material_value(ui, value, default, maximum, from_file)
+                });
+            }
+            row(ui, "Texture", "Color of the surface", |ui| {
+                texture_picker(ui, &mut material.texture, from_file, &mut pick);
+            });
+            row(
+                ui,
+                "Relief",
+                "Image with a normal map, or with heights in gray",
+                |ui| relief_picker(ui, material, &mut pick),
+            );
+            let hint = if matches!(object, SceneObject::Sphere(_) | SceneObject::Mesh(_)) {
+                "1 wraps the object once, and smaller values repeat the image"
+            } else {
+                "Side of the image, in the units of the scene"
+            };
+            row(ui, "Texture size", hint, |ui| {
+                ui.add(
+                    DragValue::new(&mut material.texture_size)
+                        .speed(0.02)
+                        .range(TEXTURE_SIZE_RANGE)
+                        .max_decimals(3),
+                );
+            });
+        });
+    let unused = [
+        (
+            "Textures",
+            !features.textures && (material.texture.is_some() || material.normal_map.is_some()),
+        ),
+        (
+            "PBR materials",
+            !features.pbr
+                && (material.emission.is_some()
+                    || !features.reflections
+                        && (material.metallic.is_some() || material.roughness.is_some())),
+        ),
+    ];
+    for (name, _) in unused.into_iter().filter(|(_, is_unused)| *is_unused) {
+        ui.label(RichText::new(format!("Turn on {name} in the Render tab.")).color(WARNING));
+    }
+    if let Some(pick) = pick {
+        app.pick_file(pick);
+    }
+}
+
+/// A value of a material. Meshes can leave it to their file.
+fn material_value(
+    ui: &mut Ui,
+    value: &mut Option<f64>,
+    default: f64,
+    maximum: f64,
+    from_file: bool,
+) {
+    ui.horizontal(|ui| {
+        if from_file {
+            let mut is_set = value.is_some();
+            if ui
+                .checkbox(&mut is_set, "")
+                .on_hover_text("Replace the value of the file")
+                .changed()
+            {
+                *value = is_set.then_some(default);
+            }
+            if value.is_none() {
+                ui.label(RichText::new("from the file").color(MUTED));
+                return;
+            }
+        }
+        let mut edited = value.unwrap_or(default);
+        ui.spacing_mut().slider_width = 110.0;
+        let slider = Slider::new(&mut edited, 0.0..=maximum)
+            .logarithmic(maximum > 1.0)
+            .smallest_positive(0.01)
+            .max_decimals(2);
+        if ui.add(slider).changed() {
+            *value = Some(edited);
+        }
+    });
+}
+
+fn texture_picker(
+    ui: &mut Ui,
+    texture: &mut Option<String>,
+    from_file: bool,
+    pick: &mut Option<Pick>,
+) {
+    let none = if from_file {
+        "From the file"
+    } else {
+        "Checkers"
+    };
+    let built_in = |texture: &str| {
+        let name = texture.strip_prefix(BUILT_IN_PREFIX)?;
+        BUILT_IN_TEXTURES.iter().find(|(known, _)| *known == name)
+    };
+    let current = match texture.as_deref() {
+        None => none.to_owned(),
+        Some(file) => built_in(file).map_or_else(|| file_name(file), |(_, label)| (*label).into()),
+    };
+    egui::ComboBox::from_id_salt("texture")
+        .width(170.0)
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(texture, None, none);
+            for (name, label) in BUILT_IN_TEXTURES {
+                ui.selectable_value(texture, Some(format!("{BUILT_IN_PREFIX}{name}")), label);
+            }
+            if ui.button("Image file...").clicked() {
+                *pick = Some(Pick::Texture);
+            }
+        });
+}
+
+fn relief_picker(ui: &mut Ui, material: &mut Material, pick: &mut Option<Pick>) {
+    ui.horizontal(|ui| {
+        let label = material
+            .normal_map
+            .as_deref()
+            .map_or("Image file...".to_owned(), file_name);
+        if ui.button(label).clicked() {
+            *pick = Some(Pick::NormalMap);
+        }
+        if material.normal_map.is_some() && ui.button("Remove").clicked() {
+            material.normal_map = None;
+        }
+    });
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or(path.to_owned(), |name| name.to_string_lossy().into_owned())
 }
 
 /// Position, size, and orientation: whatever depends on the kind of object.
@@ -690,6 +882,7 @@ fn physics_tab(ui: &mut Ui, app: &mut App) {
 fn light_tab(ui: &mut Ui, app: &mut App) {
     let instantaneous = app.scene.physics.mode.is_instantaneous();
     let camera_velocity = app.scene.physics.camera_velocity;
+    let is_sunlit = app.rendering.features.is_sunlit();
     let light = &mut app.scene.light;
     heading(ui, "Doppler shift  (B)");
     ui.horizontal(|ui| {
@@ -709,7 +902,14 @@ fn light_tab(ui: &mut Ui, app: &mut App) {
         }
     });
     if light.doppler == DopplerMode::Off {
-        ui.label(RichText::new("Turn it on to use the sun settings.").color(MUTED));
+        if !is_sunlit {
+            ui.label(
+                RichText::new(
+                    "The sun settings need this, or the lighting options of the Render tab.",
+                )
+                .color(MUTED),
+            );
+        }
     } else if instantaneous {
         ui.label(
             RichText::new("There is no shift with instantaneous light, only the sun's color.")
@@ -721,7 +921,7 @@ fn light_tab(ui: &mut Ui, app: &mut App) {
                 .color(MUTED),
         );
     }
-    ui.add_enabled_ui(light.doppler != DopplerMode::Off, |ui| {
+    ui.add_enabled_ui(light.doppler != DopplerMode::Off || is_sunlit, |ui| {
         heading(ui, "Sun");
         Grid::new("sun")
             .num_columns(2)
@@ -761,13 +961,22 @@ fn light_tab(ui: &mut Ui, app: &mut App) {
                 });
             });
         ui.label(
-            RichText::new(
-                "The sun is at rest in the world. Its direction changes the shift, not the shading.",
-            )
+            RichText::new(if is_sunlit {
+                "The sun is at rest in the world."
+            } else {
+                "The sun is at rest in the world. Its direction changes the shift, not the shading."
+            })
             .color(MUTED),
         );
     });
-    ui.add_enabled_ui(light.doppler == DopplerMode::ColorAndBeaming, |ui| {
+    ui.add_enabled_ui(is_sunlit, |ui| {
+        heading(ui, "Ambient light");
+        ui.add(Slider::new(&mut light.ambient, AMBIENT_RANGE).fixed_decimals(2))
+            .on_hover_text("Soft light from every side, relative to the sun")
+            .on_disabled_hover_text("Needs PBR materials, Shadows, or Global illumination.");
+    });
+    let has_exposure = light.doppler == DopplerMode::ColorAndBeaming || is_sunlit;
+    ui.add_enabled_ui(has_exposure, |ui| {
         heading(ui, "Camera exposure");
         ui.add(
             Slider::new(&mut light.exposure, EXPOSURE_RANGE)
@@ -780,20 +989,24 @@ fn light_tab(ui: &mut Ui, app: &mut App) {
 
 fn view_tab(ui: &mut Ui, app: &mut App) {
     heading(ui, "Camera");
+    // The path decides these while the camera follows it.
+    let is_free = !app.is_following_path();
     Grid::new("camera")
         .num_columns(2)
         .min_col_width(LABEL_WIDTH)
         .show(ui, |ui| {
             row(ui, "Position", "", |ui| {
-                let mut position = app.camera.position();
-                vector(ui, &mut position);
-                app.camera.set_position(position);
+                ui.add_enabled_ui(is_free, |ui| {
+                    let mut position = app.camera.position();
+                    vector(ui, &mut position);
+                    app.camera.set_position(position);
+                });
             });
             row(ui, "Field of view", "Full horizontal angle", |ui| {
                 let slider = Slider::new(&mut app.camera.fov, FOV_RANGE)
                     .fixed_decimals(0)
                     .suffix("°");
-                if ui.add(slider).changed() {
+                if ui.add_enabled(is_free, slider).changed() {
                     app.camera.update_ray_plane();
                 }
             });
@@ -828,15 +1041,17 @@ fn view_tab(ui: &mut Ui, app: &mut App) {
         {
             let (width, height) = app.render_size;
             app.camera = app.scene.camera.camera(width, height);
+            app.follow_path = false;
         }
         if ui
             .button("Set as start")
             .on_hover_text("Store the current camera in the scene")
             .clicked()
         {
-            app.scene.camera = View::from_camera(&app.camera);
+            app.scene.camera.start_from(&app.camera);
         }
     });
+    camera_path(ui, app);
 
     heading(ui, "Background");
     let sky = &mut app.scene.sky;
@@ -850,16 +1065,221 @@ fn view_tab(ui: &mut Ui, app: &mut App) {
             }
         }
     });
+}
 
-    heading(ui, "Image quality");
-    ui.add(
-        Slider::new(&mut app.render_scale, 25.0..=200.0)
-            .fixed_decimals(0)
-            .suffix(" %"),
-    )
-    .on_hover_text("Above 100 % the image is averaged down, which smooths edges");
+/// The points that the camera goes through by itself.
+fn camera_path(ui: &mut Ui, app: &mut App) {
+    heading(ui, "Camera path");
+    let now = app.scene.time.current;
+    if app.scene.camera.path.is_empty() {
+        ui.label(
+            RichText::new(
+                "The camera can move by itself: go somewhere, choose a time in the bar below and \
+                 add a point. Repeat it for each place.",
+            )
+            .color(MUTED),
+        );
+    } else {
+        ui.checkbox(&mut app.follow_path, "Follow the path")
+            .on_hover_text("C. Moving the camera yourself also turns it off");
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .button(format!("Add point at t = {now:.2}"))
+            .on_hover_text("The camera will be at this moment as it is now")
+            .clicked()
+        {
+            // The first point should not take the control away.
+            app.follow_path &= !app.scene.camera.path.is_empty();
+            app.scene.camera.add_point(now, &app.camera);
+        }
+        if !app.scene.camera.path.is_empty() && ui.button("Remove all").clicked() {
+            app.scene.camera.path.clear();
+        }
+    });
+    if app.scene.camera.path.is_empty() {
+        return;
+    }
+
+    let mut removed = None;
+    Grid::new("camera_path").striped(true).show(ui, |ui| {
+        for (index, point) in app.scene.camera.path.iter().enumerate() {
+            let is_current = (point.time - now).abs() < 0.005;
+            let label = RichText::new(format!("t = {:.2}", point.time));
+            if ui
+                .selectable_label(is_current, label)
+                .on_hover_text("Go to this moment")
+                .clicked()
+            {
+                let time = &mut app.scene.time;
+                time.current = point.time.clamp(time.start, time.end);
+                app.paused = true;
+                app.follow_path = true;
+            }
+            let [x, y, z] = point.position;
+            ui.label(RichText::new(format!("{x:.1}, {y:.1}, {z:.1}")).color(MUTED));
+            if ui.small_button("✖").on_hover_text("Remove").clicked() {
+                removed = Some(index);
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(index) = removed {
+        app.scene.camera.path.remove(index);
+    }
+
+    ui.horizontal(|ui| {
+        let target = &mut app.scene.camera.look_at;
+        let mut is_looking = target.is_some();
+        if ui
+            .checkbox(&mut is_looking, "Look at")
+            .on_hover_text("Keep this point in the center of the image all along the path")
+            .changed()
+        {
+            *target = is_looking.then_some([0.0, 0.0, 1.0]);
+        }
+        if let Some(target) = target {
+            for component in target {
+                ui.add(DragValue::new(component).speed(0.03).max_decimals(3));
+            }
+        }
+    });
+    ui.checkbox(&mut app.scene.time.playing, "Play when the scene is opened");
+    let physics = &app.scene.physics;
+    let fraction = top_speed(&app.scene.camera, physics) / physics.light_speed;
+    let is_too_fast =
+        fraction > 0.99 && physics.camera_velocity && physics.mode.camera_velocity_applies();
+    let text = format!("Top speed along the path: {fraction:.2} c");
+    ui.label(RichText::new(text).color(if is_too_fast { WARNING } else { MUTED }))
+        .on_hover_text("In units of time of the scene. Move the points apart in time to lower it.");
+}
+
+fn render_tab(ui: &mut Ui, app: &mut App) {
+    heading(ui, "Optional features");
+    ui.label(
+        RichText::new("Each one works on its own. Turn off the ones your computer cannot handle.")
+            .color(MUTED),
+    );
+    let features = &mut app.rendering.features;
+    for (enabled, name, cost, hint) in [
+        (
+            &mut features.textures,
+            "Textures",
+            "cheap",
+            "Images on the surfaces: the ones of the meshes and the ones chosen in the Scene tab.",
+        ),
+        (
+            &mut features.pbr,
+            "PBR materials",
+            "cheap",
+            "Physically based materials: metals, highlights, relief and objects that shine, lit by \
+             the sun of the Light tab.",
+        ),
+        (
+            &mut features.shadows,
+            "Shadows",
+            "medium",
+            "Objects block the light of the sun. Their shadows take time to arrive too.",
+        ),
+        (
+            &mut features.reflections,
+            "Reflections",
+            "expensive",
+            "Surfaces reflect the other objects, more or less sharply depending on their roughness.",
+        ),
+        (
+            &mut features.global_illumination,
+            "Global illumination",
+            "expensive",
+            "Light bounces between the objects and takes their color with it.",
+        ),
+    ] {
+        ui.horizontal(|ui| {
+            ui.checkbox(enabled, name).on_hover_text(hint);
+            ui.label(RichText::new(cost).color(MUTED).small());
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.button("All on").clicked() {
+            *features = Features {
+                textures: true,
+                pbr: true,
+                shadows: true,
+                reflections: true,
+                global_illumination: true,
+            };
+        }
+        if ui.button("All off").clicked() {
+            *features = Features::default();
+        }
+    });
+    let features = *features;
+
+    heading(ui, "Quality");
+    Grid::new("quality")
+        .num_columns(2)
+        .min_col_width(LABEL_WIDTH)
+        .show(ui, |ui| {
+            let hint = if features.any() {
+                "The edges get smooth by themselves while nothing moves"
+            } else {
+                "Above 100 % the image is averaged down, which smooths edges"
+            };
+            row(ui, "Resolution", hint, |ui| {
+                ui.add(
+                    Slider::new(app.render_scale(), 25.0..=200.0)
+                        .fixed_decimals(0)
+                        .suffix(" %"),
+                );
+            });
+            row(
+                ui,
+                "Light bounces",
+                "Surfaces that light can visit before the one you see",
+                |ui| {
+                    ui.add_enabled(
+                        features.has_bounces(),
+                        Slider::new(&mut app.rendering.bounces, BOUNCES_RANGE),
+                    );
+                },
+            );
+            row(
+                ui,
+                "Samples",
+                "Light paths per pixel in each frame. More of them mean less noise while moving, \
+                 but fewer frames per second.",
+                |ui| {
+                    ui.add_enabled(
+                        features.has_bounces() || features.shadows,
+                        Slider::new(&mut app.rendering.samples, SAMPLES_RANGE),
+                    );
+                },
+            );
+            row(
+                ui,
+                "Reduce noise",
+                "Cleans the light that bounces with the previous frames and the pixels around, \
+                 which makes each frame slower. Textures and edges stay sharp, but soft \
+                 reflections and indirect light are approximate.",
+                |ui| {
+                    ui.add_enabled(
+                        features.has_bounces(),
+                        egui::Checkbox::without_text(&mut app.rendering.denoise),
+                    );
+                },
+            );
+        });
     let (width, height) = app.render_size;
     ui.label(RichText::new(format!("Rendering {width} x {height} pixels")).color(MUTED));
+    if features.any() {
+        let (done, needed) = app.refinement();
+        ui.add(
+            egui::ProgressBar::new(done as f32 / needed as f32)
+                .desired_height(6.0)
+                .fill(ACCENT),
+        );
+        ui.label(RichText::new("The image gets cleaner while nothing moves.").color(MUTED));
+    }
 }
 
 fn timeline(context: &Context, app: &mut App) {
@@ -954,16 +1374,23 @@ fn flight_display(context: &Context, app: &App) {
                 if physics.camera_velocity {
                     options.push("Camera velocity".to_owned());
                 }
+                if app.is_following_path() {
+                    options.push("Camera path".to_owned());
+                }
                 if physics.center_delay {
                     options.push("Delay compensated".to_owned());
                 }
                 if !options.is_empty() {
                     ui.label(RichText::new(options.join("  |  ")).color(ACCENT));
                 }
-                ui.label(format!(
-                    "Top speed {:.2} c",
-                    app.camera_max_speed / physics.light_speed
-                ));
+                ui.label(if app.is_following_path() {
+                    format!("Speed {:.2} c", app.camera_speed() / physics.light_speed)
+                } else {
+                    format!(
+                        "Top speed {:.2} c",
+                        app.camera_max_speed / physics.light_speed
+                    )
+                });
                 let hidden = app
                     .scene
                     .objects
@@ -994,8 +1421,13 @@ fn frame_rate(context: &Context) {
 }
 
 fn notice(context: &Context, app: &App, area: egui::Rect) {
-    let Some(notice) = &app.notice else {
-        return;
+    let (text, is_error) = match &app.notice {
+        _ if app.frames_before_compiling > 0 => (
+            "Preparing the new rendering options. This can take a few seconds.",
+            false,
+        ),
+        Some(notice) => (notice.text.as_str(), notice.is_error),
+        None => return,
     };
     egui::Area::new("notice".into())
         .pivot(Align2::CENTER_TOP)
@@ -1005,12 +1437,8 @@ fn notice(context: &Context, app: &App, area: egui::Rect) {
         .show(context, |ui| {
             overlay_frame().show(ui, |ui| {
                 ui.set_max_width(520.0);
-                let color = if notice.is_error {
-                    ERROR
-                } else {
-                    Color32::WHITE
-                };
-                ui.label(RichText::new(&notice.text).color(color));
+                let color = if is_error { ERROR } else { Color32::WHITE };
+                ui.label(RichText::new(text).color(color));
             });
         });
 }
@@ -1043,7 +1471,7 @@ fn confirm_dialog(context: &Context, app: &mut App) {
     let response = egui::Modal::new("confirm".into()).show(context, |ui| {
         ui.set_width(300.0);
         ui.label(RichText::new("Discard changes?").size(17.0).strong());
-        ui.label("The objects in this scene have changes that are not saved.");
+        ui.label("This scene has changes that are not saved.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button(RichText::new("Discard").color(ERROR)).clicked() {

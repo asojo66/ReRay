@@ -1,0 +1,231 @@
+version = 1
+title = "Night train"
+description = "A train goes through a dark station at 0.7 c. Its headlight paints the platform blue before it arrives, its windows light the columns as they pass, and everything turns red as it leaves. The camera turns to follow it. Turn on everything in the Render tab, with Reduce noise."
+
+[camera]
+position = [0.0, -3.1, 1.7]
+azimuth = 150.0
+elevation = -4.0
+fov = 95.0
+
+[[camera.path]]
+time = -2.0
+position = [0.0, -3.1, 1.7]
+azimuth = 160.0
+elevation = -4.0
+
+[[camera.path]]
+time = 0.8
+position = [0.0, -3.1, 1.7]
+azimuth = 156.0
+elevation = -4.0
+
+[[camera.path]]
+time = 2.0
+position = [0.0, -3.1, 1.7]
+azimuth = 135.0
+elevation = -4.0
+
+[[camera.path]]
+time = 3.0
+position = [0.0, -3.1, 1.7]
+azimuth = 90.0
+elevation = -4.0
+
+[[camera.path]]
+time = 4.2
+position = [0.0, -3.1, 1.7]
+azimuth = 45.0
+elevation = -4.0
+
+[[camera.path]]
+time = 6.0
+position = [0.0, -3.1, 1.7]
+azimuth = 22.0
+elevation = -4.0
+
+[[camera.path]]
+time = 7.5
+position = [0.0, -3.1, 1.7]
+azimuth = 18.0
+elevation = -4.0
+
+[physics]
+mode = "lorentz-finite"
+light_speed = 3.0
+
+[time]
+start = -2.0
+end = 8.0
+current = -2.0
+speed = 0.6
+playing = true
+
+[light]
+doppler = "color-and-beaming"
+sun_elevation = -90.0
+ambient = 0.006
+exposure = 2.0
+
+[[objects]]
+name = "Platform"
+shape = "cube"
+position = [0.0, -3.4, 0.2]
+size = [40.0, 4.0, 0.4]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:tiles"
+texture_size = 1.5
+
+[[objects]]
+name = "Track"
+shape = "plane"
+position = [0.0, 0.0, -0.6]
+color = [0.8, 0.75, 0.7]
+texture = "builtin:asphalt"
+texture_size = 2.0
+
+[[objects]]
+name = "Wall"
+shape = "rectangle"
+position = [0.0, 3.0, 2.0]
+normal = [0.0, -1.0, 0.0]
+size = [40.0, 5.5]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:bricks"
+texture_size = 1.6
+
+[[objects]]
+name = "Roof"
+shape = "rectangle"
+position = [0.0, -1.0, 4.6]
+normal = [0.0, 0.0, -1.0]
+size = [40.0, 9.0]
+color = [0.8, 0.8, 0.8]
+texture = "builtin:plain"
+roughness = 0.9
+
+[[objects]]
+name = "Column 1"
+shape = "cube"
+position = [-10.0, -2.0, 2.5]
+size = [0.4, 0.4, 4.2]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 2"
+shape = "cube"
+position = [-5.0, -2.0, 2.5]
+size = [0.4, 0.4, 4.2]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 3"
+shape = "cube"
+position = [5.0, -2.0, 2.5]
+size = [0.4, 0.4, 4.2]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Column 4"
+shape = "cube"
+position = [10.0, -2.0, 2.5]
+size = [0.4, 0.4, 4.2]
+color = [1.0, 1.0, 1.0]
+texture = "builtin:marble"
+texture_size = 2.0
+
+[[objects]]
+name = "Headlight"
+shape = "sphere"
+position = [-3.94, 0.0, 0.75]
+velocity = [0.7, 0.0, 0.0]
+radius = 0.22
+color = [1.0, 0.95, 0.85]
+texture = "builtin:plain"
+emission = 70.0
+
+[[objects]]
+name = "Car 1"
+shape = "cube"
+position = [-5.607, 0.0, 1.35]
+velocity = [0.7, 0.0, 0.0]
+size = [4.5, 2.2, 2.3]
+color = [0.95, 0.3, 0.25]
+texture = "builtin:steel"
+texture_size = 1.2
+
+[[objects]]
+name = "Windows 1"
+shape = "cube"
+position = [-5.607, 0.0, 1.75]
+velocity = [0.7, 0.0, 0.0]
+size = [3.9, 2.26, 0.6]
+color = [1.0, 0.85, 0.55]
+texture = "builtin:plain"
+emission = 5.0
+
+[[objects]]
+name = "Car 2"
+shape = "cube"
+position = [-9.07, 0.0, 1.35]
+velocity = [0.7, 0.0, 0.0]
+size = [4.5, 2.2, 2.3]
+color = [0.85, 0.87, 0.9]
+texture = "builtin:steel"
+texture_size = 1.2
+
+[[objects]]
+name = "Windows 2"
+shape = "cube"
+position = [-9.07, 0.0, 1.75]
+velocity = [0.7, 0.0, 0.0]
+size = [3.9, 2.26, 0.6]
+color = [1.0, 0.85, 0.55]
+texture = "builtin:plain"
+emission = 5.0
+
+[[objects]]
+name = "Car 3"
+shape = "cube"
+position = [-12.534, 0.0, 1.35]
+velocity = [0.7, 0.0, 0.0]
+size = [4.5, 2.2, 2.3]
+color = [0.85, 0.87, 0.9]
+texture = "builtin:steel"
+texture_size = 1.2
+
+[[objects]]
+name = "Windows 3"
+shape = "cube"
+position = [-12.534, 0.0, 1.75]
+velocity = [0.7, 0.0, 0.0]
+size = [3.9, 2.26, 0.6]
+color = [1.0, 0.85, 0.55]
+texture = "builtin:plain"
+emission = 5.0
+
+[[objects]]
+name = "Car 4"
+shape = "cube"
+position = [-15.998, 0.0, 1.35]
+velocity = [0.7, 0.0, 0.0]
+size = [4.5, 2.2, 2.3]
+color = [0.85, 0.87, 0.9]
+texture = "builtin:steel"
+texture_size = 1.2
+
+[[objects]]
+name = "Windows 4"
+shape = "cube"
+position = [-15.998, 0.0, 1.75]
+velocity = [0.7, 0.0, 0.0]
+size = [3.9, 2.26, 0.6]
+color = [1.0, 0.85, 0.55]
+texture = "builtin:plain"
+emission = 5.0

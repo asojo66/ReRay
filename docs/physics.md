@@ -8,6 +8,7 @@
 - [Color](#color)
 - [The sun](#the-sun)
 - [The sky](#the-sky)
+- [Light between objects](#light-between-objects)
 - [What is simplified](#what-is-simplified)
 
 ## The idea
@@ -81,7 +82,7 @@ All of this depends only on `D` and the temperature of the light, so it is compu
 
 ## The sun
 
-Objects do not shine: they reflect a sun that is **at rest in the world**, very far away. It emits as a blackbody at the temperature you choose. The light is therefore shifted twice:
+Unless they have light of their own, objects reflect a sun that is **at rest in the world**, very far away. It emits as a blackbody at the temperature you choose. The light is therefore shifted twice:
 
 1. From the sun to the surface, by `D_sun = γ(1 + v_s/c)`, where `v_s` is the speed of the object towards the sun. In the Galilean mode it is `|1 + v_s/c_ray|`.
 2. From the surface to the camera, by `D`.
@@ -101,12 +102,40 @@ The sky is at rest in the world, so it shifts when *you* move with **Camera velo
 - **Stars** are blackbodies between 3200 and 12000 K, so the shift only changes their apparent temperature.
 - **A solid background** is shifted like a painted surface in white light. The sun slider does not tint it, so at rest it is always the color you chose.
 
+## Light between objects
+
+The options of the **Render** tab follow the light further back: from the surface you see to the sun, or to the other objects that light it. Each of these paths starts at the place *and time* where the previous one ended, and goes through the same transformations.
+
+![Two mirrors facing the same posts, the right one approaching at 0.5 c](images/speeding-mirror.jpg)
+
+*Both mirrors face the same posts. The right one approaches at 0.5 c.*
+
+- **Shadows are late.** The shadow of a moving object falls where the object blocked the light, not where it is now.
+- **Moving mirrors** do not reflect light at the angle it arrives with. In Lorentz mode with finite light, the ray is taken to the frame where the mirror is at rest, reflected there, and brought back. In the Galilean mode light moves at a fixed speed for the camera, and the angle comes from matching the waves at the moving surface.
+- **The Doppler shift accumulates** at every surface on the way. Paint changes color as [explained above](#color), while the gloss of plastic and white metals is neutral at any shift.
+- **Moving lamps** light what is ahead of them more, and with bluer light. No extra rule is needed for this: aberration makes the lamp look larger or smaller from each place, and each path carries its shift.
+- **The sun** is a distant disk, as large as the real one in the sky. A surface that moves towards it sees it smaller, hotter, and displaced. The ambient light behaves as a uniform glow at rest in the world.
+
+Surfaces reflect with the GGX model used in most games and films, including the light that bounces between its microscopic facets.
+
+The results were compared with exact solutions calculated separately. The image of a moving ball in a moving mirror falls within half a pixel of its place and has the expected color, in Galilean and Lorentz modes. A closed room with a lamp looks the same at rest and when it travels at 0.6 c together with the camera, as the principle of relativity demands.
+
+## Reusing light from previous frames
+
+**Reduce noise** needs to know where each point of the image was in the previous frame, and that depends on the physics too. ReRay follows the object back along its path until the moment when the light that the previous camera received left it. In Lorentz mode, the direction is then seen from the frame of that camera, which adds the aberration of its velocity. With instantaneous light there is no delay, but in the Lorentz mode "the same time" is the one of the camera.
+
+This finds the points within a tenth of a pixel in the four modes, with the camera and the objects moving at up to 0.7 c.
+
 ## What is simplified
 
-- **No shadows or reflections**, and light does not bounce between objects.
-- **Shading depends on the angle of view**, not on the direction of the sun. The sun only decides the color and the beaming.
+- **Reduce noise** mixes light of several frames and nearby pixels, so the indirect light of fast lamps arrives a few frames late.
+- **Without the options of the Render tab**, there are no shadows or reflections, light does not bounce between objects, and the shading depends on the angle of view. The sun only decides the color and the beaming.
+- **Colors are tracked as three numbers between bounces.** The spectrum is rebuilt at each surface, so a path with several strong Doppler shifts is approximate.
+- **Shading in the instantaneous modes** uses the directions of the camera's frame, since instantaneous light is not possible in reality. In the Galilean mode with finite light too.
+- **Nothing is transparent.** Glass is shown as an opaque, glossy surface.
+- **Extremely concentrated light**, such as the sun reflected by a small mirror on a wall, is blurred or dimmed to avoid isolated bright dots.
 - **No gravity or acceleration.** Every object moves in a straight line at constant speed, and there is no curved spacetime.
-- **Accelerating the camera** changes its velocity from one frame to the next. Each image is right for the velocity of that moment.
+- **Accelerating the camera**, by hand or along a path, changes its velocity from one frame to the next. Each image is right for the velocity of that moment. The time of the scene is always the one of the world, and not the one of a clock that travels with the camera.
 - **Compensate light delay** together with **Camera velocity** does not align the centers exactly while the camera moves.
 - **Colors outside what a screen can show** lose saturation until they fit.
 
@@ -114,4 +143,5 @@ The sky is at rest in the world, so it shifts when *you* move with **Camera velo
 
 - J. Terrell, "Invisibility of the Lorentz Contraction", *Physical Review* 116 (1959).
 - R. Penrose, "The apparent shape of a relativistically moving sphere", *Mathematical Proceedings of the Cambridge Philosophical Society* 55 (1959).
+- E. Heitz, "Sampling the GGX Distribution of Visible Normals", *Journal of Computer Graphics Techniques* 7 (2018).
 - I. Mallett and C. Yuksel, "Spectral Primary Decomposition for Rendering with sRGB Reflectance", *Eurographics Symposium on Rendering* (2019).

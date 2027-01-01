@@ -6,6 +6,7 @@ description = "ReRay, a real-time relativistic ray tracer"
 
 [dependencies]
 egui-macroquad = { version = "0.17.3", default-features = false }
+image = { version = "0.24", default-features = false, features = ["bmp", "jpeg", "png", "tga"] }
 macroquad = "0.4.14"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 serde = { version = "1", features = ["derive"] }

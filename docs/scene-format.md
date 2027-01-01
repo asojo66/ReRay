@@ -44,6 +44,37 @@ Misspelled fields, and fields that do not apply to a shape, are errors. The prog
 | `azimuth` | `0` | Direction of view: 0 is `+X`, 90 is `+Y` |
 | `elevation` | `0` | Above the horizon, from -89 to 89 |
 | `fov` | `120` | Full horizontal angle, from 20 to 170 |
+| `look_at` | none | Point to look at all along the path |
+
+### `[[camera.path]]`
+
+With these blocks, the camera moves by itself. Each one is a point of its path, in order of time:
+
+| Field | Default | |
+| --- | --- | --- |
+| `time` | required | Moment of the scene. Later than the one of the previous point |
+| `position` | required | |
+| `azimuth`, `elevation` | `0` | Ignored if the camera has `look_at` |
+| `fov` | the one of the camera | |
+
+```toml
+[camera]
+look_at = [0.0, 0.0, 1.0]
+
+[[camera.path]]
+time = 0.0
+position = [-8.0, -3.0, 1.5]
+
+[[camera.path]]
+time = 4.0
+position = [8.0, -3.0, 1.5]
+
+[physics]
+mode = "lorentz-finite"
+camera_velocity = true
+```
+
+The path is a smooth curve, and a straight line at constant velocity if it has two points. Here the camera goes at 16 / 4 = 4 units per second, which is 0.8 c. Two consecutive points at the same place make the camera wait. See [Camera path](user-guide.md#camera-path) in the user guide.
 
 ## `[physics]`
 
@@ -64,6 +95,7 @@ The [physics page](physics.md#the-four-modes) explains the modes.
 | `start`, `end` | `-1`, `3` | Ends of the timeline. `end` must be later than `start` |
 | `current` | `-1` | Time shown when the scene opens. Moved inside the timeline if needed |
 | `speed` | `1` | Playback speed, from 0.05 to 4 |
+| `playing` | `false` | Start playing when the scene is opened |
 
 With finite light speed, remember the delay when choosing `current`: something at a distance `d` is seen `d / light_speed` later.
 
@@ -72,10 +104,13 @@ With finite light speed, remember the delay when choosing `current`: something a
 | Field | Default | |
 | --- | --- | --- |
 | `doppler` | `"off"` | Also `"color"`, `"color-and-beaming"` |
-| `exposure` | `0` | In stops, from -10 to 10. Used with beaming |
+| `exposure` | `0` | In stops, from -10 to 10. Used with beaming and with sunlight |
 | `sun_temperature` | `6500` | In kelvin, from 1000 to 20000 |
 | `sun_azimuth` | `180` | Where the sun is: 0 is `+X`, 90 is `+Y` |
 | `sun_elevation` | `45` | Above the horizon |
+| `ambient` | `0.12` | Light from every side, relative to the sun, from 0 to 1 |
+
+The ambient light needs the lighting options of the **Render** tab. Those options belong to the program and are not stored in scenes.
 
 ## `[sky]`
 
@@ -110,5 +145,33 @@ And these depend on the shape. Sizes are those of the object at rest, and must b
 | `mesh` | `scale` | `1` | Half of the longest side |
 
 Most `.obj` files use `+Y` as up. Write `rotation_x = 90.0` to stand them upright. The file name `"builtin:car"` is the car included in the program.
+
+### Materials
+
+Every shape accepts these fields too. They are visible with the options of the [Render tab](user-guide.md#render).
+
+| Field | Default | |
+| --- | --- | --- |
+| `metallic` | `0` | From 0 to 1 |
+| `roughness` | `0.5` | From 0, a mirror, to 1 |
+| `emission` | `0` | Own light, from 0 to 100. White paper in the sun is 1 |
+| `texture` | checkers | Image relative to the scene file, or `"builtin:<name>"` |
+| `normal_map` | none | Normal map, or heights in gray |
+| `texture_size` | `1` | Side of the image in scene units. For spheres and meshes, fraction of the whole object |
+
+The built-in textures are `plain`, `bricks`, `wood`, `tiles`, `steel`, `rust`, `marble`, `asphalt`, and `planet`. `plain` is a uniform color. The others include their own roughness, metallic, and relief, which the fields above multiply, with a default of 1.
+
+In meshes, the fields that are not set come from the `.mtl` file.
+
+```toml
+[[objects]]
+name = "Gold ball"
+shape = "sphere"
+position = [5.0, 0.0, 1.0]
+color = [1.0, 0.86, 0.57]
+metallic = 1.0
+roughness = 0.1
+texture = "builtin:plain"
+```
 
 Objects at the speed of light or faster are only visible in the Galilean modes.
